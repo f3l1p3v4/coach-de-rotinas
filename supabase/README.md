@@ -1,22 +1,27 @@
-# Persistência exclusiva no Supabase
+# Supabase: persistência e histórico de migrações
 
-A partir desta versão, o app exige login e lê/grava dados do produto em `public.user_workspaces`, protegido por RLS. A coluna JSONB `data` armazena tarefas, histórico, modelos, anotações, categorias, perfis, preferências, placar de foco e dados da agenda. Os RPCs `open_workspace` e `save_workspace` validam a conta e controlam versões para impedir sobrescritas entre dispositivos. Não há fallback para localStorage.
+O app exige autenticação e usa `public.user_workspaces` como fonte dos dados do produto. A coluna `data` contém um documento JSONB por conta; `open_workspace` carrega a conta e `save_workspace` valida o patch e controla versões e idempotência. O SDK mantém a sessão de autenticação no navegador. O aplicativo não usa armazenamento local como fallback para dados do produto.
 
-O SDK do Supabase continua mantendo a sessão de autenticação do usuário no navegador. Dados do produto só permanecem em memória enquanto a página estiver aberta. Tokens do Google não são gravados no documento de dados.
+## Comparação de produção — 7 de dezembro de 2026
 
-## Atualização do banco
+O histórico remoto consultado pelo MCP registrava:
 
-1. No SQL Editor do projeto Supabase, execute `migrations/202610210001_supabase_only.sql`. Não use os arquivos em `tests/` em produção. A migração preserva tabelas antigas e copia dados remotos existentes uma única vez; ela pode ser reaplicada sem restaurar itens excluídos.
-2. Publique/execute esta versão do app com `REACT_APP_SUPABASE_URL` e `REACT_APP_SUPABASE_ANON_KEY` configurados. Nunca coloque chave service_role no frontend.
-3. Entre na sua conta. O app conclui a carga do Supabase antes de permitir alterações.
+| Versão | Migração | Situação local |
+| --- | --- | --- |
+| `20261121031527` | `archive_legacy_and_optimize_workspace` | SQL original restaurado de `supabase_migrations.schema_migrations` |
+| `20261121034022` | `google_oauth_tokens_private` | SQL original restaurado de `supabase_migrations.schema_migrations` |
+| `20261207041125` | `lock_open_workspace` | Arquivo local presente; a função atual inclui bloqueio de linha |
 
-As tabelas antigas `tasks`, `notes`, `task_templates`, `task_history` e `focus_score` são preservadas para recuperação, mas deixam de ser a fonte de gravação desta versão. O erro anterior de `focus_score.single()` desaparece porque o placar passa a fazer parte dos dados da conta.
+Os arquivos restaurados correspondem aos comandos registrados no banco. Foram conferidos os principais objetos atuais: tabelas legadas em `legacy_archive`, restrição de versão não negativa, tabela privada de tokens e permissões das RPCs de tokens. A migração posterior de dezembro substituiu `open_workspace` para acrescentar bloqueio; por isso sua definição atual não é idêntica à versão de novembro.
 
-Sem conexão, o app bloqueia novas alterações e oferece tentar novamente ou baixar as alterações pendentes. Em conflitos entre dispositivos, baixe as alterações pendentes, recarregue a versão atual e use a cópia para conferir e refazer as alterações necessárias. Sair/recarregar sem salvar pode descartar alterações que estavam somente em memória.
+As versões locais `202610190001_task_profiles` e `202610210001_supabase_only` **não aparecem no histórico remoto consultado**, embora o schema atual contenha estruturas relacionadas. A presença de objetos não prova como essas versões foram aplicadas. Não marque versões como aplicadas nem execute as migrações antigas em lote com base apenas neste documento.
 
-## Validação local
+Para reconciliar o histórico com segurança, primeiro confirme o projeto e faça backup, compare os SQLs locais com o schema atual e com os registros disponíveis e ensaie um plano em uma cópia ou projeto de desenvolvimento. Só depois decida, com aprovação explícita, se cabe ajustar o histórico remoto ou criar uma migração corretiva. A migração de perfis de outubro pressupõe tabelas legadas em `public`; em produção elas já foram movidas para `legacy_archive`.
 
-- `CI=true npm test -- --watch=false --runInBand`
-- `npx eslint src --ext .js`
-- `npm run build`
-- `bash scripts/test-supabase-sql.sh` (usa um PostgreSQL Docker descartável, sem publicar portas; não acessa o banco real)
+A tabela `private.google_oauth_tokens` e suas RPCs restritas ao `service_role` fazem parte do histórico do banco. O frontend atual usa o token do provedor na sessão e não chama essas RPCs nem grava tokens no documento da conta.
+
+## Recuperação e validação
+
+Sem conexão, o app bloqueia alterações e oferece nova tentativa ou download dos dados pendentes. Em conflitos, baixe a cópia antes de recarregar e use-a para conferir e refazer as alterações manualmente.
+
+Os comandos de execução, configuração e verificação estão no [README principal](../README.md). `bash scripts/test-supabase-sql.sh` usa um PostgreSQL Docker descartável e testa apenas a migração original indicada no script, não o conjunto completo de migrações.
