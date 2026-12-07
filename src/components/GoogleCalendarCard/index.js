@@ -19,6 +19,7 @@ import {
   signInWithGoogleCalendar, 
   getGoogleAccessToken, 
   createGoogleEvent,
+  deleteGoogleEvent,
   parseLocalEventInterval
 } from '../../services/googleCalendarService';
 import { supabase } from '../../lib/supabaseClient';
@@ -88,6 +89,7 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
   const [syncStatusMsg, setSyncStatusMsg] = useState('');
 
   const [selectedEventDetail, setSelectedEventDetail] = useState(null);
+  const [isDeletingEvent, setIsDeletingEvent] = useState(false);
   const [detailTime, setDetailTime] = useState('09:00');
   const [detailPeriod, setDetailPeriod] = useState('Manhã');
   const [detailSubtasks, setDetailSubtasks] = useState([]);
@@ -238,9 +240,32 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
     }
   };
 
-  const handleDeleteEvent = (id, e) => {
-    if (e) e.stopPropagation();
-    calendarSync.update(prev => prev.filter(evt => evt.id !== id));
+  const handleDeleteEvent = async (event) => {
+    if (!event || isDeletingEvent) return;
+    if (!window.confirm('Excluir este evento ou ocorrência da Google Agenda?')) return;
+    const identity = workspaceStore.getSnapshot();
+    const isCurrentAccount = () => {
+      const current = workspaceStore.getSnapshot();
+      return current.ready && current.userId === identity.userId && current.generation === identity.generation;
+    };
+    setIsDeletingEvent(true);
+    let deletedRemotely = false;
+    try {
+      await deleteGoogleEvent(googleToken, event.id, isCurrentAccount);
+      deletedRemotely = true;
+      if (!isCurrentAccount()) return;
+      calendarSync.update(prev => prev.filter(evt => evt.id !== event.id));
+      await workspaceStore.flush();
+      if (!isCurrentAccount()) return;
+      setSelectedEventDetail(null);
+      toast.success('Evento excluído da Google Agenda.');
+    } catch (err) {
+      if (isCurrentAccount()) toast.error(deletedRemotely
+        ? 'O evento foi excluído do Google, mas a alteração ainda não foi salva no Focus Task.'
+        : err.message || 'Não foi possível excluir o evento da Google Agenda.');
+    } finally {
+      setIsDeletingEvent(false);
+    }
   };
 
   const handleOpenEventDetail = (evt) => {
@@ -749,13 +774,11 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
               </button>
               <button 
                 className="action-btn delete-action"
-                onClick={(e) => {
-                  handleDeleteEvent(selectedEventDetail.id, e);
-                  setSelectedEventDetail(null);
-                }}
+                onClick={() => handleDeleteEvent(selectedEventDetail)}
+                disabled={isDeletingEvent}
               >
                 <Trash size={18} />
-                <span>Excluir</span>
+                <span>{isDeletingEvent ? 'Excluindo...' : 'Excluir da Google Agenda'}</span>
               </button>
             </div>
           </div>

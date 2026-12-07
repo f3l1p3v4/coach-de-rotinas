@@ -1,4 +1,4 @@
-import { createGoogleEvent, updateGoogleEvent } from './googleCalendarService';
+import { createGoogleEvent, deleteGoogleEvent, updateGoogleEvent } from './googleCalendarService';
 
 jest.mock('../lib/supabaseClient', () => ({ supabase: null, isSupabaseConfigured: false }));
 const response = (data, ok = true, status = 200) => ({ ok, status, json: async () => data });
@@ -68,3 +68,32 @@ test.each(['14:30 - 14:30', '14:30 - 13:00', '14:30 - 25:00', '14h - 16h'])(
     expect(fetch).not.toHaveBeenCalled();
   }
 );
+
+
+test('deletes only the verified recurring occurrence and accepts an empty 204 response', async () => {
+  fetch.mockResolvedValueOnce(response({ id: 'instance/1', recurringEventId: 'series', originalStartTime: { date: '2026-12-07' } }))
+    .mockResolvedValueOnce({ ok: true, status: 204 });
+  await deleteGoogleEvent('token', 'instance/1');
+  expect(fetch.mock.calls[1][0]).toContain('instance%2F1');
+  expect(fetch.mock.calls[1][1].method).toBe('DELETE');
+});
+
+test.each([
+  { id: 'series', recurrence: ['RRULE:FREQ=DAILY'] },
+  { id: 'series', recurringEventId: 'parent' },
+  { id: 'another' },
+  { id: 'series', originalStartTime: { date: '2026-12-07' } }
+])('blocks deletion when event or recurrence identity is ambiguous: %p', async event => {
+  fetch.mockResolvedValueOnce(response(event));
+  await expect(deleteGoogleEvent('token', 'series')).rejects.toThrow('exclusão foi bloqueada');
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test('remote delete error is reported and a changed account is never deleted', async () => {
+  fetch.mockResolvedValueOnce(response({ id: 'event' })).mockResolvedValueOnce(response({ error: { message: 'Sem permissão' } }, false, 403));
+  await expect(deleteGoogleEvent('token', 'event')).rejects.toThrow('Sem permissão');
+  fetch.mockReset();
+  fetch.mockResolvedValueOnce(response({ id: 'event' }));
+  await expect(deleteGoogleEvent('token', 'event', () => false)).rejects.toThrow('conta foi alterada');
+  expect(fetch).toHaveBeenCalledTimes(1);
+});

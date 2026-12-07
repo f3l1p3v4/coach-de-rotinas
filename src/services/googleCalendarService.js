@@ -293,6 +293,31 @@ export async function createGoogleEvent(accessToken, eventData) {
   return await res.json();
 }
 
+/** Exclui apenas um evento ou uma ocorrência identificada, nunca a série. */
+export async function deleteGoogleEvent(accessToken, eventId, isCurrentAccount = () => true) {
+  if (!accessToken) throw new Error('Reconecte sua Google Agenda para excluir o evento.');
+  if (typeof eventId !== 'string' || !eventId) throw new Error('Não foi possível identificar o evento na Google Agenda.');
+  const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`;
+  const headers = { Authorization: `Bearer ${accessToken}` };
+  const response = await fetch(url, { headers });
+  if (!response.ok) throw new Error('Não foi possível verificar o evento na Google Agenda.');
+  const event = await response.json();
+  const instance = event?.recurringEventId;
+  const hasOriginalStart = Boolean(event?.originalStartTime?.date || event?.originalStartTime?.dateTime);
+  if (!event || event.id !== eventId || event.recurrence ||
+      (instance && (typeof instance !== 'string' || instance === eventId || !hasOriginalStart)) ||
+      (!instance && event.originalStartTime)) {
+    throw new Error('Não foi possível distinguir com segurança esta ocorrência da série. A exclusão foi bloqueada.');
+  }
+  if (!isCurrentAccount()) throw new Error('A conta foi alterada. A exclusão foi cancelada.');
+  const deleted = await fetch(url, { method: 'DELETE', headers });
+  if (!deleted.ok) {
+    let message;
+    try { message = (await deleted.json()).error?.message; } catch {}
+    throw new Error(message || 'Não foi possível excluir o evento da Google Agenda.');
+  }
+}
+
 /** Updates the selected event instance while preserving its time and duration. */
 export async function updateGoogleEvent(accessToken, eventId, task) {
   if (!accessToken) throw new Error('Reconecte sua Google Agenda para salvar as alterações.');
