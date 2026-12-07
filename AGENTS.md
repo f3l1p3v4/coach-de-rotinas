@@ -31,7 +31,7 @@ Não versionar backups pessoais, `.private`, `.env.local`, tokens, `node_modules
 - O layout é plano, sem brilhos ou sombras.
 - Formulários usam destaque branco no dark e preto no light; ícones semânticos e prioridade podem ter cores próprias.
 - Novos usuários começam sem modelos, com perfis Pessoal e Trabalho e categorias Música e Casa. Perfis filtram o planejador; categorias classificam as tarefas. Respeitar listas vazias e personalizações existentes.
-- Datas de planejamento usam o dia local do usuário. Pendências vencidas passam ao dia atual; tarefas encerradas e recorrentes preservam suas regras.
+- Datas de planejamento usam o dia local do usuário. Pendências permanecem no dia original e são indicadas no topo do planejador; tarefas encerradas e recorrentes preservam suas regras.
 - Eventos da Agenda exigem gravação remota confirmada antes de mostrar sucesso. Preservar horário, duração e semântica de eventos de dia inteiro.
 - Não usar localStorage/sessionStorage para dados do aplicativo. Leituras síncronas usam apenas a visão em memória de dados já carregados do banco. Não implementar fallback local.
 - Não anunciar sucesso antes da confirmação do Supabase. Erros devem permanecer visíveis e permitir tentar novamente ou baixar as alterações pendentes.

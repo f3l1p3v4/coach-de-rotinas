@@ -3,6 +3,11 @@
   padding-bottom: 120px;
 }
 
+.pending-dates-notice { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: 1rem; padding: .75rem 1rem; border: 1px solid var(--border-color); border-radius: 8px; background: var(--card-bg); color: var(--text-color); font-size: .9rem; }
+.pending-dates-list { display: flex; flex-wrap: wrap; gap: .4rem; }
+.pending-dates-list button { border: 1px solid var(--border-color); border-radius: 6px; padding: .35rem .55rem; background: var(--primary-bg); color: var(--primary-text); font: inherit; cursor: pointer; }
+.pending-dates-list button:focus-visible { outline: 2px solid var(--primary-bg); outline-offset: 2px; }
+
 .top-navigation-bar {
   display: flex;
   align-items: center;

@@ -1,7 +1,7 @@
 import { appData, workspaceStore } from '../../services/workspaceStore';
 import { calendarSync } from '../../services/calendarSync';
 import AppIcon from '../AppIcon';
-import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 import { PlusCircle, User, CaretLeft, CaretRight, CalendarBlank } from '@phosphor-icons/react';
@@ -27,7 +27,7 @@ import {
 } from '../../services/googleCalendarService';
 
 import './styles.css';
-import { rollOverPendingTasks } from '../../utils/tasks';
+import { getPendingPastDates } from '../../utils/tasks';
 import { DEFAULT_PROFILES, todayString as getTodayString } from '../../utils/workspaceData';
 import { isTaskForDate, resolveTaskOccurrence, completeOccurrenceHistory, markOccurrenceDeleted, deleteRecurringDate, endRecurrence, resetOccurrenceHistory, setRecurringOccurrenceStatus, resetRecurringOccurrence } from '../../utils/taskOccurrences';
 import usePlannerTimer from '../../hooks/usePlannerTimer';
@@ -78,7 +78,7 @@ function DailyPlanner({
   const [tasks, setTasks] = useState(() => user ? JSON.parse(appData.getItem('daily_tasks') || '[]').map(migrateTaskProfile) : []);
 
   const [isTasksLoaded, setIsTasksLoaded] = useState(false);
-  const [historyLoadedFor, setHistoryLoadedFor] = useState(undefined);
+  const [todayStr, setTodayStr] = useState(getTodayString);
   const [isAddTaskModalOpen, setIsAddTaskModalOpen] = useState(false);
   const [selectedTask, setSelectedTask] = useState(null);
   const [taskForCompletion, setTaskForCompletion] = useState(null);
@@ -186,7 +186,6 @@ function DailyPlanner({
     if (!userId) return;
     loadedUserIdRef.current = userId;
     setIsTasksLoaded(true);
-    setHistoryLoadedFor(userId);
   }, [userId]);
 
   useEffect(() => {
@@ -198,13 +197,11 @@ function DailyPlanner({
   }, [taskHistory, userId, isTasksLoaded]);
 
   useEffect(() => {
-    if (!isTasksLoaded || historyLoadedFor !== userId) return;
-    const rollOver = () => setTasks(prev => rollOverPendingTasks(prev, taskHistory));
-    rollOver();
-    const interval = setInterval(rollOver, 30000);
-    window.addEventListener('focus', rollOver);
-    return () => { clearInterval(interval); window.removeEventListener('focus', rollOver); };
-  }, [isTasksLoaded, historyLoadedFor, userId, taskHistory]);
+    const refreshToday = () => setTodayStr(getTodayString());
+    const interval = setInterval(refreshToday, 30000);
+    window.addEventListener('focus', refreshToday);
+    return () => { clearInterval(interval); window.removeEventListener('focus', refreshToday); };
+  }, []);
 
   // Migra status locais antigos de compromissos da Google Agenda para o taskHistory para sincronização na nuvem
   useEffect(() => {
@@ -811,7 +808,7 @@ function DailyPlanner({
     return 'Manhã';
   };
 
-  const todayStr = getTodayString();
+  const pendingPastDates = useMemo(() => getPendingPastDates(tasks, taskHistory, todayStr), [tasks, taskHistory, todayStr]);
   const tasksForSelectedDate = tasks.filter(t => isTaskForDate(t, selectedDate, taskHistory, todayStr));
 
   const uniqueCalendarMap = new Map();
@@ -978,6 +975,14 @@ function DailyPlanner({
 
   return (
     <div className="planner-container">
+      {pendingPastDates.length > 0 && <aside className="pending-dates-notice" aria-label="Tarefas pendentes de dias anteriores">
+        <strong>Tarefas pendentes em dias anteriores:</strong>
+        <div className="pending-dates-list">
+          {pendingPastDates.map(({ date, count }) => <button key={date} type="button" onClick={() => { setSelectedProfile(''); setSelectedDate(date); }}>
+            {date.split('-').reverse().join('/')} · {count} {count === 1 ? 'tarefa' : 'tarefas'}
+          </button>)}
+        </div>
+      </aside>}
       <div className="top-navigation-bar">
         <div className="date-navigator-container">
           <button className="date-nav-btn" onClick={handlePrevDay} title="Dia anterior">
