@@ -8,7 +8,6 @@ import { PlusCircle, User, CaretLeft, CaretRight, CalendarBlank } from '@phospho
 import { toast } from '../../services/notifications';
 import {
   syncUserTasks,
-  deleteUserTask,
   syncUserTaskHistory,
   syncTaskChanges
 } from '../../services/supabaseService';
@@ -558,31 +557,15 @@ function DailyPlanner({
       return;
     }
 
-    setTaskHistory(prev => completeOccurrenceHistory(prev, taskId, selectedDate, status, observation, nowIso, currentTask));
-
-    // 2. Mantém compatibilidade com a tabela base tasks
-    setTasks(prev => prev.map(t => {
-      if (t.id !== taskId) return t;
-
-      if (t.isRecurring) {
-        return setRecurringOccurrenceStatus(t, selectedDate, todayStr, status, observation);
-      }
-
-      if (t.date === selectedDate || (!t.date && selectedDate === todayStr)) {
-        return {
-          ...t,
-          status,
-          completed: status === 'completed',
-          observation: observation || '',
-          completedAt: (status === 'completed' || status === 'failed') ? nowIso : null
-        };
-      }
-
-      return t;
-    }));
-
+    if (!currentTask || !currentTask.isRecurring) return;
+    const nextHistory = completeOccurrenceHistory(taskHistory, taskId, selectedDate, status, observation, nowIso, currentTask);
+    const nextTasks = tasks.map(t => t.id === taskId
+      ? setRecurringOccurrenceStatus(t, selectedDate, todayStr, status, observation) : t);
+    const saving = syncTaskChanges(user.id, { tasks: nextTasks, history: nextHistory });
+    setTasks(nextTasks);
+    setTaskHistory(nextHistory);
     setTaskForCompletion(null);
-    toast.success(status === 'completed' ? 'Tarefa concluída!' : 'Tarefa marcada como não concluída.');
+    saving.then(() => toast.success(status === 'completed' ? 'Tarefa concluída!' : 'Tarefa marcada como não concluída.')).catch(() => {});
   };
 
   const handleResetPending = (taskId) => {
@@ -618,6 +601,17 @@ function DailyPlanner({
     }
 
     const historyKey = `${taskId}_${selectedDate}`;
+    const currentTask = tasks.find(t => t.id === taskId);
+    if (currentTask?.isRecurring) {
+      const nextHistory = resetOccurrenceHistory(taskHistory, historyKey);
+      const nextTasks = tasks.map(t => t.id === taskId ? resetRecurringOccurrence(t, selectedDate, todayStr) : t);
+      const saving = syncTaskChanges(user.id, { tasks: nextTasks, history: nextHistory });
+      setTasks(nextTasks);
+      setTaskHistory(nextHistory);
+      setTaskForCompletion(null);
+      saving.then(() => toast.info('Tarefa voltou para o estado pendente.')).catch(() => {});
+      return;
+    }
     setTaskHistory(prev => resetOccurrenceHistory(prev, historyKey));
 
     setTasks(prev => prev.map(t => {
@@ -682,11 +676,13 @@ function DailyPlanner({
     const taskId = taskToDelete.id;
     if (activeTimer.taskId === taskId) handleCancelTimer();
 
-    setTaskHistory(prev => markOccurrenceDeleted(prev, taskId, selectedDate));
-    setTasks(prev => prev.map(t => t.id === taskId ? deleteRecurringDate(t, selectedDate) : t));
-
+    const nextHistory = markOccurrenceDeleted(taskHistory, taskId, selectedDate);
+    const nextTasks = tasks.map(t => t.id === taskId ? deleteRecurringDate(t, selectedDate) : t);
+    const saving = syncTaskChanges(user.id, { tasks: nextTasks, history: nextHistory });
+    setTasks(nextTasks);
+    setTaskHistory(nextHistory);
     setTaskToDelete(null);
-    toast.success('Tarefa removida apenas deste dia.');
+    saving.then(() => toast.success('Tarefa removida apenas deste dia.')).catch(() => {});
   };
 
   const handleDeleteFromDayForward = () => {
@@ -694,10 +690,11 @@ function DailyPlanner({
     const taskId = taskToDelete.id;
     if (activeTimer.taskId === taskId) handleCancelTimer();
 
-    setTasks(prev => prev.map(t => t.id === taskId ? endRecurrence(t, selectedDate) : t));
-
+    const nextTasks = tasks.map(t => t.id === taskId ? endRecurrence(t, selectedDate) : t);
+    const saving = syncTaskChanges(user.id, { tasks: nextTasks });
+    setTasks(nextTasks);
     setTaskToDelete(null);
-    toast.success('Tarefa cancelada a partir deste dia.');
+    saving.then(() => toast.success('Tarefa cancelada a partir deste dia.')).catch(() => {});
   };
 
   const handleDeleteAll = () => {
@@ -705,10 +702,11 @@ function DailyPlanner({
     const taskId = taskToDelete.id;
     if (activeTimer.taskId === taskId) handleCancelTimer();
 
-    setTasks(prev => prev.filter(t => t.id !== taskId));
-    deleteUserTask(user.id, taskId).catch(() => {});
+    const nextTasks = tasks.filter(t => t.id !== taskId);
+    const saving = syncTaskChanges(user.id, { tasks: nextTasks });
+    setTasks(nextTasks);
     setTaskToDelete(null);
-    toast.success('Todas as repetições da tarefa foram removidas.');
+    saving.then(() => toast.success('Todas as repetições da tarefa foram removidas.')).catch(() => {});
   };
 
   const handleSelectCategory = (catName) => {
