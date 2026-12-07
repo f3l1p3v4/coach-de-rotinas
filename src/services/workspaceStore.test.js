@@ -39,7 +39,7 @@ test('preserves pending work on failure and retries with the same idempotency ke
   await store.load('a');
   store.write('theme', 'dark');
   await expect(store.flush()).rejects.toThrow('offline');
-  expect(store.getSnapshot().status).toBe('error');
+  expect(store.getSnapshot()).toMatchObject({ status: 'error', errorOperation: 'save', errorKind: 'save' });
   expect(store.exportPending().theme).toBe('dark');
   await store.retry();
   expect(client.rpc.mock.calls[2][1].p_request_id).toBe(client.rpc.mock.calls[1][1].p_request_id);
@@ -51,8 +51,13 @@ test('blocks conflicting writes rather than overwriting a newer device version',
   const store = createWorkspaceStore(client);
   await store.load('a');
   store.write('theme', 'dark');
-  await expect(store.flush()).rejects.toThrow('outro dispositivo');
-  expect(() => store.write('theme', 'light')).toThrow('outro dispositivo');
+  await expect(store.flush()).rejects.toThrow('versão mais recente');
+  expect(() => store.write('theme', 'light')).toThrow('versão mais recente');
+  expect(store.getSnapshot()).toMatchObject({ errorOperation: 'save', errorKind: 'conflict' });
+  await expect(store.retry()).rejects.toThrow('versão mais recente');
+  await expect(store.load('a')).rejects.toThrow('versão mais recente');
+  expect(client.rpc).toHaveBeenCalledTimes(2);
+  expect(store.exportPending().theme).toBe('dark');
 });
 
 test('a failed load can be retried and a late response cannot repopulate a logged-out account', async () => {
@@ -100,7 +105,7 @@ test('a rejected network request while loading exposes an error instead of an en
   const store = createWorkspaceStore({ rpc: jest.fn().mockRejectedValue(new Error('Network unavailable')) });
   await expect(store.load('a')).rejects.toThrow('Network unavailable');
   expect(store.getSnapshot().status).toBe('error');
-  expect(store.getSnapshot().ready).toBe(false);
+  expect(store.getSnapshot()).toMatchObject({ ready: false, errorOperation: 'load', errorKind: 'load' });
 });
 
 test('a response without a valid server version is never treated as a successful save', async () => {
@@ -110,4 +115,14 @@ test('a response without a valid server version is never treated as a successful
   store.write('theme', 'dark');
   await expect(store.flush()).rejects.toThrow('não confirmou');
   expect(store.getSnapshot().status).toBe('error');
+});
+
+test('a failed account load is identified as loading and can be retried successfully', async () => {
+  const client = { rpc: jest.fn().mockResolvedValueOnce({ error: { message: 'offline' } }).mockResolvedValueOnce({ data: row() }) };
+  const store = createWorkspaceStore(client);
+  await expect(store.load('a')).rejects.toThrow('carregar sua conta');
+  expect(store.getSnapshot()).toMatchObject({ ready: false, errorOperation: 'load', errorKind: 'load' });
+  await store.load('a');
+  expect(store.getSnapshot()).toMatchObject({ ready: true, userId: 'a', status: 'saved', errorOperation: null, errorKind: null });
+  expect(client.rpc.mock.calls.map(call => call[0])).toEqual(['open_workspace', 'open_workspace']);
 });

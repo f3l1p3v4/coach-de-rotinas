@@ -2,9 +2,14 @@ import { supabase } from '../lib/supabaseClient';
 import { WORKSPACE_KEYS, normalizeWorkspace } from '../utils/workspaceData';
 
 const copy = value => JSON.parse(JSON.stringify(value));
-const describeError = error => new Error(error?.code === '40001'
-  ? 'Os dados foram alterados em outro dispositivo. Baixe as alterações pendentes antes de recarregar.'
-  : `Não foi possível salvar ou carregar seus dados no Supabase. ${error?.message || 'Verifique a conexão e tente novamente.'}`);
+const describeError = (error, operation) => {
+  if (operation === 'save' && error?.code === '40001') {
+    const conflict = new Error('Existe uma versão mais recente dos dados em outra aba ou dispositivo. Baixe os dados pendentes antes de recarregar.');
+    conflict.code = '40001';
+    return conflict;
+  }
+  return new Error(`${operation === 'load' ? 'Não foi possível carregar sua conta' : 'Não foi possível salvar seus dados'} no Supabase. ${error?.message || 'Verifique a conexão e tente novamente.'}`);
+};
 
 async function withTimeout(request) {
   let timer;
@@ -16,7 +21,7 @@ async function withTimeout(request) {
 }
 
 export function createWorkspaceStore(client) {
-  let snapshot = { userId: null, ready: false, status: 'idle', error: null, data: {}, persistedKeys: [], version: 0, generation: 0 };
+  let snapshot = { userId: null, ready: false, status: 'idle', error: null, errorOperation: null, errorKind: null, data: {}, persistedKeys: [], version: 0, generation: 0 };
   const listeners = new Set();
   let epoch = 0;
   let pending = {};
@@ -49,15 +54,16 @@ export function createWorkspaceStore(client) {
             p_user_id: request.userId, p_patch: request.patch, p_expected_version: request.version, p_request_id: request.id
           }));
           if (epoch !== currentEpoch) return;
-          if (error) throw describeError(error);
+          if (error) throw error;
           if (!data || data.user_id !== request.userId || !Number.isSafeInteger(Number(data.version))) throw new Error('O Supabase não confirmou o salvamento da conta correta.');
           inFlight = null;
           emit({ version: Number(data.version), persistedKeys: [...new Set([...snapshot.persistedKeys, ...Object.keys(request.patch)])] });
         }
-        if (epoch === currentEpoch) emit({ status: 'saved', error: null });
+        if (epoch === currentEpoch) emit({ status: 'saved', error: null, errorOperation: null, errorKind: null });
       } catch (error) {
-        if (epoch === currentEpoch) emit({ status: 'error', error });
-        throw error;
+        const failure = describeError(error, 'save');
+        if (epoch === currentEpoch) emit({ status: 'error', error: failure, errorOperation: 'save', errorKind: failure.code === '40001' ? 'conflict' : 'save' });
+        throw failure;
       } finally {
         if (epoch === currentEpoch) flushing = null;
       }
@@ -66,7 +72,7 @@ export function createWorkspaceStore(client) {
   };
   const reset = () => {
     epoch += 1; pending = {}; inFlight = null; flushing = null; loadPromise = null;
-    emit({ userId: null, ready: false, status: 'idle', error: null, data: {}, persistedKeys: [], version: 0, generation: snapshot.generation + 1 });
+    emit({ userId: null, ready: false, status: 'idle', error: null, errorOperation: null, errorKind: null, data: {}, persistedKeys: [], version: 0, generation: snapshot.generation + 1 });
   };
   return {
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
@@ -75,6 +81,7 @@ export function createWorkspaceStore(client) {
     async load(userId) {
       if (!client) throw new Error('Configure o Supabase para acessar o aplicativo.');
       if (!userId) throw new Error('É necessário entrar na conta.');
+      if (snapshot.userId === userId && snapshot.ready && snapshot.error) throw snapshot.error;
       if (loadPromise && snapshot.userId === userId && snapshot.status !== 'error') return loadPromise;
       reset();
       const currentEpoch = epoch;
@@ -83,19 +90,13 @@ export function createWorkspaceStore(client) {
         const { data, error } = await withTimeout(client.rpc('open_workspace', { p_user_id: userId }));
         if (epoch !== currentEpoch) return;
         if (error || !data || data.user_id !== userId || !Number.isSafeInteger(Number(data.version))) {
-          const failure = describeError(error || { message: 'Resposta inválida do banco.' });
-          emit({ status: 'error', error: failure });
-          throw failure;
+          throw error || new Error('Resposta inválida do banco.');
         }
-        try {
-          emit({ data: normalizeWorkspace(data.data), persistedKeys: Object.keys(data.data || {}), version: Number(data.version), ready: true, status: 'saved', error: null });
-        } catch (failure) {
-          emit({ status: 'error', error: failure });
-          throw failure;
-        }
+        emit({ data: normalizeWorkspace(data.data), persistedKeys: Object.keys(data.data || {}), version: Number(data.version), ready: true, status: 'saved', error: null, errorOperation: null, errorKind: null });
       })().catch(error => {
-        if (epoch === currentEpoch) emit({ status: 'error', error });
-        throw error;
+        const failure = describeError(error, 'load');
+        if (epoch === currentEpoch) emit({ status: 'error', error: failure, errorOperation: 'load', errorKind: 'load' });
+        throw failure;
       });
       return loadPromise;
     },
@@ -113,7 +114,11 @@ export function createWorkspaceStore(client) {
       queueMicrotask(() => flush().catch(() => {}));
     },
     flush,
-    async retry() { emit({ error: null }); await flush(); },
+    async retry() {
+      if (snapshot.errorKind === 'conflict' || snapshot.errorOperation !== 'save') throw snapshot.error || new Error('Não há gravação pendente para tentar novamente.');
+      emit({ error: null, errorOperation: null, errorKind: null });
+      await flush();
+    },
     exportPending() { return copy(snapshot.data); }
   };
 }
