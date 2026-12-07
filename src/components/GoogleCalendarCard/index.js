@@ -18,7 +18,8 @@ import { toast } from '../../services/notifications';
 import { 
   signInWithGoogleCalendar, 
   getGoogleAccessToken, 
-  createGoogleEvent 
+  createGoogleEvent,
+  parseLocalEventInterval
 } from '../../services/googleCalendarService';
 import { supabase } from '../../lib/supabaseClient';
 
@@ -96,6 +97,7 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
   const [newTitle, setNewTitle] = useState('');
   const [newDate, setNewDate] = useState(getTodayStr());
   const [newTime, setNewTime] = useState('09:00 - 10:00');
+  const [eventTimeError, setEventTimeError] = useState('');
   const [newPeriod, setNewPeriod] = useState('Manhã');
   const [newDesc, setNewDesc] = useState('');
 
@@ -201,6 +203,13 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
   const handleCreateEvent = async (e) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
+    try {
+      parseLocalEventInterval(newDate, newTime);
+      setEventTimeError('');
+    } catch (error) {
+      setEventTimeError(error.message);
+      return;
+    }
 
     const newEvt = {
       id: 'evt-' + Date.now(),
@@ -493,13 +502,17 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
             <input 
               type="date" 
               value={newDate} 
-              onChange={e => setNewDate(e.target.value)}
+              onChange={e => { setNewDate(e.target.value); setEventTimeError(''); }}
+              aria-label="Data do evento"
             />
             <input 
               type="text" 
               placeholder="09:00 - 10:00" 
               value={newTime} 
-              onChange={e => setNewTime(e.target.value)}
+              onChange={e => { setNewTime(e.target.value); setEventTimeError(''); }}
+              aria-label="Horário de início e fim"
+              aria-invalid={Boolean(eventTimeError)}
+              aria-describedby={eventTimeError ? 'calendar-event-time-error' : undefined}
             />
             <select value={newPeriod} onChange={e => setNewPeriod(e.target.value)}>
               <option value="Manhã">Manhã</option>
@@ -507,6 +520,7 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
               <option value="Noite">Noite</option>
             </select>
           </div>
+          {eventTimeError && <p id="calendar-event-time-error" role="alert">{eventTimeError}</p>}
           <textarea 
             placeholder="Descrição ou observações adicionais..."
             value={newDesc}

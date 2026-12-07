@@ -239,20 +239,42 @@ export function isBirthdayEvent(item) {
   return false;
 }
 
-/**
- * Cria um novo compromisso na agenda do Google do usuário.
- */
+/** Interpreta a data e o intervalo como horário local do usuário. */
+export function parseLocalEventInterval(date, interval) {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || '');
+  if (!dateMatch) throw new Error('Informe uma data válida para o evento.');
+  const timeMatch = /^(\d{2}):(\d{2})\s*-\s*(\d{2}):(\d{2})$/.exec((interval || '').trim());
+  if (!timeMatch) throw new Error('Informe o horário no formato HH:MM - HH:MM.');
+  const [, year, month, day] = dateMatch.map(Number);
+  const [, startHour, startMinute, endHour, endMinute] = timeMatch.map(Number);
+  if (startHour > 23 || endHour > 23 || startMinute > 59 || endMinute > 59) {
+    throw new Error('Informe horários válidos entre 00:00 e 23:59.');
+  }
+  if (endHour * 60 + endMinute <= startHour * 60 + startMinute) {
+    throw new Error('O horário de fim deve ser posterior ao início no mesmo dia.');
+  }
+  const localDateTime = (hour, minute) => {
+    const value = new Date(year, month - 1, day, hour, minute, 0, 0);
+    if (value.getFullYear() !== year || value.getMonth() !== month - 1 || value.getDate() !== day || value.getHours() !== hour || value.getMinutes() !== minute) {
+      throw new Error('A data ou o horário informado não existe no fuso local.');
+    }
+    return value.toISOString();
+  };
+  const start = localDateTime(startHour, startMinute);
+  const end = localDateTime(endHour, endMinute);
+  if (new Date(end) <= new Date(start)) throw new Error('O horário de fim deve ser posterior ao início no mesmo dia.');
+  return { start, end };
+}
+
+/** Cria um compromisso no Google com os horários locais escolhidos. */
 export async function createGoogleEvent(accessToken, eventData) {
   if (!accessToken) throw new Error('Acesso do Google não autorizado.');
-
-  const startDateStr = `${eventData.date || getTodayStr()}T09:00:00Z`;
-  const endDateStr = `${eventData.date || getTodayStr()}T10:00:00Z`;
-
+  const { start, end } = parseLocalEventInterval(eventData.date, eventData.time);
   const body = {
     summary: eventData.title,
     description: eventData.description || 'Criado via Daily Planner',
-    start: { dateTime: startDateStr },
-    end: { dateTime: endDateStr }
+    start: { dateTime: start },
+    end: { dateTime: end }
   };
 
   const res = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
@@ -268,16 +290,7 @@ export async function createGoogleEvent(accessToken, eventData) {
     const errorData = await res.json();
     throw new Error(errorData.error?.message || 'Falha ao criar evento no Google Calendar.');
   }
-
   return await res.json();
-}
-
-function getTodayStr() {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
 }
 
 /** Updates the selected event instance while preserving its time and duration. */

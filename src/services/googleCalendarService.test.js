@@ -1,4 +1,4 @@
-import { updateGoogleEvent } from './googleCalendarService';
+import { createGoogleEvent, updateGoogleEvent } from './googleCalendarService';
 
 jest.mock('../lib/supabaseClient', () => ({ supabase: null, isSupabaseConfigured: false }));
 const response = (data, ok = true, status = 200) => ({ ok, status, json: async () => data });
@@ -49,3 +49,22 @@ test('does not return partial events if a later page fails or lacks items', asyn
   fetch.mockResolvedValueOnce(response({ items: [], nextPageToken: 'next' })).mockResolvedValueOnce(response({}));
   expect(await fetchGoogleEvents('token', '2026-11-01T00:00:00Z', '2027-02-01T00:00:00Z')).toMatchObject({ events: [], error: expect.any(String) });
 });
+
+
+test('creates a Google event at the chosen local time with its duration', async () => {
+  fetch.mockResolvedValueOnce(response({ id: 'event' }));
+  await createGoogleEvent('token', { title: 'Consulta', date: '2026-12-07', time: '14:30 - 16:15', description: 'Detalhes' });
+  const body = JSON.parse(fetch.mock.calls[0][1].body);
+  expect(body).toEqual({ summary: 'Consulta', description: 'Detalhes',
+    start: { dateTime: new Date(2026, 11, 7, 14, 30).toISOString() },
+    end: { dateTime: new Date(2026, 11, 7, 16, 15).toISOString() } });
+  expect(body.start.dateTime).toBe(process.env.TZ === 'America/Campo_Grande' ? '2026-12-07T18:30:00.000Z' : new Date(2026, 11, 7, 14, 30).toISOString());
+  expect(body.end.dateTime).toBe(process.env.TZ === 'America/Campo_Grande' ? '2026-12-07T20:15:00.000Z' : new Date(2026, 11, 7, 16, 15).toISOString());
+});
+
+test.each(['14:30 - 14:30', '14:30 - 13:00', '14:30 - 25:00', '14h - 16h'])(
+  'rejects an invalid interval before calling Google: %s', async time => {
+    await expect(createGoogleEvent('token', { title: 'Consulta', date: '2026-12-07', time })).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+  }
+);
