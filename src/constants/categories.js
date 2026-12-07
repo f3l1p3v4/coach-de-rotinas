@@ -14,10 +14,13 @@ export const CATEGORY_COLORS = [
   '#64748b', // Cinza
 ];
 
+const suggestedIcons = { financas: 'wallet', desenvolvimento: 'code', producao: 'factory', assistencia: 'headset', controle: 'sliders', email: 'envelope' };
 const normalizeCategory = ({ emoji, ...category }) => {
   if (category.id === 'trabalho' && category.name === 'Trabalho') return { ...category, ...DEFAULT_CATEGORIES[0] };
   if (category.id === 'pessoal' && category.name === 'Pessoal') return { ...category, ...DEFAULT_CATEGORIES[1] };
-  return { ...category, icon: category.icon || 'tag' };
+  const name = (category.name || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const suggested = suggestedIcons[name];
+  return { ...category, icon: !category.iconExplicit && (!category.icon || category.icon === 'tag') && suggested ? suggested : category.icon || 'tag' };
 };
 
 export function getStoredCategories(filterAppliesTo = null) {
@@ -73,6 +76,7 @@ export function addStoredCategory(name, color = '#3b82f6', icon = 'tag', applies
       name: name.trim(),
       color: color || '#3b82f6',
       icon: icon || 'tag',
+      iconExplicit: true,
       appliesTo: appliesTo || 'both'
     }];
     saveStoredCategories(updated);

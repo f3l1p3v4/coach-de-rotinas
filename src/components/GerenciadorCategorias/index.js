@@ -75,6 +75,7 @@ function GerenciadorCategorias({ entity = 'category' }) {
       updateStoredCategory(editingCategory.id, {
         name: name.trim(),
         icon: icon || 'tag',
+        iconExplicit: true,
         color: color || '#3b82f6',
         appliesTo: appliesTo || 'both'
       });

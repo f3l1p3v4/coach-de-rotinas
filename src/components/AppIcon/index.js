@@ -3,7 +3,9 @@ import {
   MusicNotes, Timer, Scales, MapTrifold, Hourglass, Target, Link, Rocket, Heart,
   Repeat, Sparkle, Gear, Pencil, PlusCircle, ClipboardText, NotePencil,
   Folder, Tag, CalendarBlank, Lightbulb, Trophy, ChatCircle, Moon, Sun,
-  Briefcase, User, BookOpen, Barbell, House, Wallet, CheckCircle, XCircle, Circle, X
+  Briefcase, User, BookOpen, Barbell, House, Wallet, CheckCircle, XCircle, Circle, X,
+  Code, Factory, Headset, SlidersHorizontal, EnvelopeSimple, ShoppingCart, Car, Coffee,
+  GraduationCap, Globe, Camera, Palette, PawPrint, Plant, Airplane, Wrench
 } from '@phosphor-icons/react';
 import './styles.css';
 
@@ -11,7 +13,13 @@ export const ICON_OPTIONS = [
   ['tag', 'Etiqueta'], ['briefcase', 'Trabalho'], ['user', 'Pessoal'],
   ['book', 'Estudos'], ['barbell', 'Saúde'], ['house', 'Casa'],
   ['wallet', 'Finanças'], ['heart', 'Bem-estar'], ['target', 'Objetivo'],
-  ['music', 'Música'], ['note', 'Anotações'], ['calendar', 'Agenda'], ['folder', 'Pasta']
+  ['music', 'Música'], ['note', 'Anotações'], ['calendar', 'Agenda'], ['folder', 'Pasta'],
+  ['code', 'Desenvolvimento'], ['factory', 'Produção'], ['headset', 'Assistência'],
+  ['sliders', 'Controle'], ['envelope', 'Email'], ['cart', 'Compras'], ['car', 'Transporte'],
+  ['coffee', 'Café'], ['graduation', 'Formação'], ['globe', 'Internet'], ['camera', 'Fotografia'],
+  ['palette', 'Arte'], ['paw', 'Animais'], ['plant', 'Natureza'], ['airplane', 'Viagem'],
+  ['wrench', 'Manutenção'], ['rocket', 'Projetos'], ['clipboard', 'Lista'], ['lightbulb', 'Ideias'],
+  ['trophy', 'Conquistas'], ['timer', 'Cronômetro'], ['chat', 'Conversas']
 ];
 
 const icons = {
@@ -26,6 +34,12 @@ const icons = {
   moon: [Moon, '#a78bfa'], sun: [Sun, '#fbbf24'], briefcase: [Briefcase, '#60a5fa'],
   user: [User, '#34d399'], book: [BookOpen, '#a78bfa'], barbell: [Barbell, '#fb923c'],
   house: [House, '#f472b6'], wallet: [Wallet, '#34d399'],
+  code: [Code, '#f87171'], factory: [Factory, '#60a5fa'], headset: [Headset, '#fb923c'],
+  sliders: [SlidersHorizontal, '#f472b6'], envelope: [EnvelopeSimple, '#34d399'],
+  cart: [ShoppingCart, '#60a5fa'], car: [Car, '#60a5fa'], coffee: [Coffee, '#c08457'],
+  graduation: [GraduationCap, '#a78bfa'], globe: [Globe, '#38bdf8'], camera: [Camera, '#f472b6'],
+  palette: [Palette, '#a78bfa'], paw: [PawPrint, '#fb923c'], plant: [Plant, '#34d399'],
+  airplane: [Airplane, '#38bdf8'], wrench: [Wrench, '#94a3b8'],
   check: [CheckCircle, '#34d399'], failed: [XCircle, '#f87171'], circle: [Circle, '#fbbf24'], close: [X, '#f87171']
 };
 

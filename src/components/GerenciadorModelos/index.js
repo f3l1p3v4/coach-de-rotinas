@@ -1,4 +1,5 @@
-import AppIcon from '../AppIcon';
+import AppIcon, { ICON_OPTIONS } from '../AppIcon';
+import IconSelect from '../IconSelect';
 import React, { useState } from 'react';
 import { PlusCircle, Pencil, Trash, XCircle, CheckCircle } from '@phosphor-icons/react';
 import { toast } from '../../services/notifications';
@@ -18,6 +19,7 @@ function GerenciadorModelos({ templates, onAddTemplate, onEditTemplate, onDelete
 
   // Form states
   const [text, setText] = useState('');
+  const [icon, setIcon] = useState('clipboard');
   const [profile, setProfile] = useState('Pessoal');
   const [category, setCategory] = useState('');
   const [color, setColor] = useState('#10b981');
@@ -30,6 +32,7 @@ function GerenciadorModelos({ templates, onAddTemplate, onEditTemplate, onDelete
   const handleOpenCreate = () => {
     setEditingTemplate(null);
     setText('');
+    setIcon('clipboard');
     setCategory('');
     setProfile('Pessoal');
     setColor('#10b981');
@@ -44,6 +47,7 @@ function GerenciadorModelos({ templates, onAddTemplate, onEditTemplate, onDelete
   const handleOpenEdit = (template) => {
     setEditingTemplate(template);
     setText(template.text || '');
+    setIcon(template.icon || 'clipboard');
     setCategory(template.category || '');
     setProfile(template.profile || 'Pessoal');
     setColor(template.color || '#10b981');
@@ -75,8 +79,10 @@ function GerenciadorModelos({ templates, onAddTemplate, onEditTemplate, onDelete
     }
 
     const templateData = {
+      ...editingTemplate,
       id: editingTemplate ? editingTemplate.id : Date.now().toString(),
       text: text.trim(),
+      icon,
       category: category || null,
       profile: profile || null,
       color: color || '#10b981',
@@ -132,6 +138,7 @@ function GerenciadorModelos({ templates, onAddTemplate, onEditTemplate, onDelete
                 return (
                   <div key={tmpl.id} className="modelo-card-item">
                     <div className="modelo-info">
+                      <AppIcon name={tmpl.icon || 'clipboard'} color={tmpl.color} size={26} />
                       <div className="modelo-details">
                         <div className="modelo-title-row">
                           <h4>{tmpl.text}</h4>
@@ -209,6 +216,12 @@ function GerenciadorModelos({ templates, onAddTemplate, onEditTemplate, onDelete
                 required 
               />
             </div>
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="template-icon">Ícone do modelo</label>
+            <IconSelect id="template-icon" label="Ícone do modelo" value={icon} onChange={setIcon}
+              options={ICON_OPTIONS.map(([value, label]) => ({ value, label, icon: value }))} />
           </div>
 
           <ProfilePicker profile={profile} onChange={setProfile} />

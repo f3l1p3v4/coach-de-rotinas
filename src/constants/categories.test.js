@@ -40,3 +40,16 @@ test('replaces old default categories while keeping custom categories', () => {
   ]));
   expect(getStoredCategories().map(item => item.name)).toEqual(['Música', 'Casa', 'Leitura']);
 });
+
+test('suggests icons for known legacy categories while preserving explicit choices', () => {
+  appData.setItem('coach_categories', JSON.stringify([
+    { id: '1', name: 'Desenvolvimento', icon: 'tag', color: '#123456' },
+    { id: '2', name: 'Produção', icon: 'tag' },
+    { id: '3', name: 'Assistência', icon: 'book' },
+    { id: '4', name: 'Email', icon: 'tag', iconExplicit: true }
+  ]));
+  expect(getStoredCategories().map(item => item.icon)).toEqual(['code', 'factory', 'book', 'tag']);
+  expect(getStoredCategories()[0].color).toBe('#123456');
+  updateStoredCategory('1', { icon: 'tag', iconExplicit: true });
+  expect(getStoredCategories()[0].icon).toBe('tag');
+});
