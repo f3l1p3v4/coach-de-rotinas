@@ -1,6 +1,7 @@
-import { appData } from '../../services/workspaceStore';
+import { appData, workspaceStore } from '../../services/workspaceStore';
+import { calendarSync } from '../../services/calendarSync';
 import AppIcon from '../AppIcon';
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 import { PlusCircle, User, CaretLeft, CaretRight, CalendarBlank } from '@phosphor-icons/react';
@@ -22,13 +23,14 @@ import CategoryFilterBar from '../CategoryFilterBar';
 import { getStoredProfiles, getTaskProfile, migrateTaskProfile } from '../../constants/profiles';
 import {
   getGoogleAccessToken,
-  fetchGoogleEvents,
   updateGoogleEvent,
   isBirthdayEvent
 } from '../../services/googleCalendarService';
 
 import './styles.css';
 import { rollOverPendingTasks } from '../../utils/tasks';
+
+const EMPTY_CALENDAR_EVENTS = [];
 
 const getTodayString = () => {
   const d = new Date();
@@ -166,13 +168,7 @@ function DailyPlanner({
 
   const [plannerProfiles, setPlannerProfiles] = useState(() => getStoredProfiles());
 
-  const [calendarEvents, setCalendarEvents] = useState(() => {
-    try {
-      const saved = appData.getItem('google_calendar_events');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return [];
-  });
+  const calendarEvents = useSyncExternalStore(workspaceStore.subscribe, workspaceStore.getSnapshot).data.google_calendar_events || EMPTY_CALENDAR_EVENTS;
 
   const [calendarCompletedMap, setCalendarCompletedMap] = useState(() => {
     try {
@@ -215,39 +211,19 @@ function DailyPlanner({
   });
 
   useEffect(() => {
-    const handleEventsUpdated = (e) => {
-      if (e?.detail && Array.isArray(e.detail)) {
-        setCalendarEvents(e.detail);
-      } else {
-        try {
-          const saved = appData.getItem('google_calendar_events');
-          if (saved) setCalendarEvents(JSON.parse(saved));
-        } catch (err) {}
-      }
-    };
-
-    window.addEventListener('google-calendar-events-updated', handleEventsUpdated);
-
+    const identity = workspaceStore.getSnapshot();
     async function syncCalendarSilently() {
       try {
         const token = await getGoogleAccessToken();
-        if (token) {
-          const res = await fetchGoogleEvents(token);
-          if (!res.error && !res.isUnauthorized && Array.isArray(res.events)) {
-            const merged = [...new Map([...JSON.parse(appData.getItem('google_calendar_events') || '[]'), ...res.events].map(event => [event.id, event])).values()];
-            setCalendarEvents(merged);
-            appData.setItem('google_calendar_events', JSON.stringify(merged));
-          }
+        const current = workspaceStore.getSnapshot();
+        if (token && current.userId === identity.userId && current.generation === identity.generation) {
+          await calendarSync.sync(token, new Date());
         }
       } catch (err) {
         console.warn('Erro ao sincronizar eventos em background:', err);
       }
     }
     syncCalendarSilently();
-
-    return () => {
-      window.removeEventListener('google-calendar-events-updated', handleEventsUpdated);
-    };
   }, []);
 
   useEffect(() => {
@@ -451,9 +427,14 @@ function DailyPlanner({
 
   const handleUpdateTask = async (updatedTask) => {
     if (String(updatedTask.id).startsWith('calendar-')) {
+      const identity = workspaceStore.getSnapshot();
       const origId = updatedTask.calendarOriginalId;
       const token = await getGoogleAccessToken();
-      await updateGoogleEvent(token, origId, updatedTask);
+      const beforeUpdate = workspaceStore.getSnapshot();
+      if (!beforeUpdate.ready || beforeUpdate.userId !== identity.userId || beforeUpdate.generation !== identity.generation) return;
+      const updatedEvent = await updateGoogleEvent(token, origId, updatedTask);
+      const current = workspaceStore.getSnapshot();
+      if (!current.ready || current.userId !== identity.userId || current.generation !== identity.generation) return;
       if (origId) {
         setCalendarPriorityMap(prev => {
           const next = {
@@ -473,25 +454,12 @@ function DailyPlanner({
           return next;
         });
       }
-      setCalendarEvents(prev => {
-        const next = prev.map(evt => {
-          if (evt.id === updatedTask.calendarOriginalId) {
-            return {
-              ...evt,
-              title: updatedTask.text,
-              date: updatedTask.date,
-              description: updatedTask.description,
-              period: updatedTask.period,
-              time: updatedTask.time || evt.time,
-            };
-          }
-          return evt;
-        });
-        try {
-          appData.setItem('google_calendar_events', JSON.stringify(next));
-        } catch (e) {}
-        return next;
-      });
+      calendarSync.update(events => events.map(evt => evt.id === origId ? {
+        ...evt, title: updatedTask.text, date: updatedTask.date,
+        description: updatedTask.description, period: updatedTask.period,
+        time: updatedTask.time || evt.time,
+        googleStart: updatedEvent.start || evt.googleStart, googleEnd: updatedEvent.end || evt.googleEnd
+      } : evt));
       setSelectedTask(null);
       return;
     }

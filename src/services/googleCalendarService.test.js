@@ -33,3 +33,19 @@ test('reports Google errors instead of confirming a failed save', async () => {
   await expect(updateGoogleEvent('token', 'event', { date: '2026-10-20' })).rejects.toThrow('Sem permissão');
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+test('fetches all pages before returning a complete collection', async () => {
+  const { fetchGoogleEvents } = require('./googleCalendarService');
+  const item = id => ({ id, start: { date: '2026-12-01' }, end: { date: '2026-12-02' } });
+  fetch.mockResolvedValueOnce(response({ items: [item('a')], nextPageToken: 'next' })).mockResolvedValueOnce(response({ items: [item('b')] }));
+  const result = await fetchGoogleEvents('token', '2026-11-01T00:00:00Z', '2027-02-01T00:00:00Z');
+  expect(result.events.map(event => event.id)).toEqual(['a', 'b']);
+  expect(fetch.mock.calls[1][0]).toContain('pageToken=next');
+  expect(result.events[0].googleEnd).toEqual({ date: '2026-12-02' });
+});
+
+test('does not return partial events if a later page fails or lacks items', async () => {
+  const { fetchGoogleEvents } = require('./googleCalendarService');
+  fetch.mockResolvedValueOnce(response({ items: [], nextPageToken: 'next' })).mockResolvedValueOnce(response({}));
+  expect(await fetchGoogleEvents('token', '2026-11-01T00:00:00Z', '2027-02-01T00:00:00Z')).toMatchObject({ events: [], error: expect.any(String) });
+});

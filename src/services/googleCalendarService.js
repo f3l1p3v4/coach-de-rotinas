@@ -1,11 +1,16 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
 
 let googleAccessToken = null;
+let googleTokenUserId = null;
+let googleAuthEpoch = 0;
 
 // OAuth credentials stay in memory; application data is stored in Supabase.
 if (supabase) {
   supabase.auth.onAuthStateChange((event, session) => {
-    if (event === 'SIGNED_OUT') googleAccessToken = null;
+    googleAuthEpoch += 1;
+    const userId = session?.user?.id || null;
+    if (event === 'SIGNED_OUT' || userId !== googleTokenUserId) googleAccessToken = null;
+    googleTokenUserId = userId;
     if (session?.provider_token) {
       googleAccessToken = session.provider_token;
     }
@@ -46,7 +51,12 @@ export async function getGoogleAccessToken() {
     return googleAccessToken;
   }
   
+  const epoch = googleAuthEpoch;
   const { data: { session } } = await supabase.auth.getSession();
+  if (epoch !== googleAuthEpoch) return null;
+  const userId = session?.user?.id || null;
+  if (userId !== googleTokenUserId) googleAccessToken = null;
+  googleTokenUserId = userId;
   if (session?.provider_token) {
     googleAccessToken = session.provider_token;
     return session.provider_token;
@@ -86,26 +96,48 @@ export async function fetchGoogleEvents(accessToken, timeMin, timeMax) {
   }
 
   try {
-    const res = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json'
+    const items = [];
+    const seenTokens = new Set();
+    let pageToken;
+    do {
+      const pageUrl = pageToken ? `${url}&pageToken=${encodeURIComponent(pageToken)}` : url;
+      const res = await fetch(pageUrl, {
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }
+      });
+      if (!res.ok) {
+        if (res.status === 401) {
+          googleAccessToken = null;
+          return { events: [], isUnauthorized: true };
+        }
+        return { events: [], error: `Erro ${res.status}: ${res.statusText}` };
       }
-    });
-
-    if (!res.ok) {
-      if (res.status === 401) {
-        console.warn('Token do Google Calendar expirado ou inválido.');
-        googleAccessToken = null;
-        return { events: [], isUnauthorized: true };
+      const data = await res.json();
+      if (!Array.isArray(data.items) || (data.nextPageToken != null && (typeof data.nextPageToken !== 'string' || !data.nextPageToken))) {
+        return { events: [], error: 'Resposta incompleta da Google Agenda.' };
       }
-      return { events: [], error: `Erro ${res.status}: ${res.statusText}` };
+      items.push(...data.items);
+      pageToken = data.nextPageToken;
+      if (pageToken && seenTokens.has(pageToken)) return { events: [], error: 'Paginação incompleta da Google Agenda.' };
+      if (pageToken) seenTokens.add(pageToken);
+    } while (pageToken);
+    const activeItems = items.filter(item => item.status !== 'cancelled');
+    const validEvent = item => {
+      if (!item.id || !item.start || !item.end) return false;
+      if (item.start.date && item.end.date) {
+        return /^\d{4}-\d{2}-\d{2}$/.test(item.start.date) && /^\d{4}-\d{2}-\d{2}$/.test(item.end.date) && item.end.date > item.start.date;
+      }
+      if (item.start.dateTime && item.end.dateTime) {
+        const start = Date.parse(item.start.dateTime);
+        const end = Date.parse(item.end.dateTime);
+        return Number.isFinite(start) && Number.isFinite(end) && end > start;
+      }
+      return false;
+    };
+    if (activeItems.some(item => !validEvent(item))) {
+      return { events: [], error: 'Resposta incompleta da Google Agenda.' };
     }
 
-    const data = await res.json();
-    if (!data.items) return { events: [] };
-
-    const mappedEvents = data.items.map(item => {
+    const mappedEvents = activeItems.map(item => {
       const startDT = item.start?.dateTime || item.start?.date;
       const endDT = item.end?.dateTime || item.end?.date;
       
@@ -177,7 +209,9 @@ export async function fetchGoogleEvents(accessToken, timeMin, timeMax) {
         category: 'Pessoal',
         isBirthday,
         isCalendarEvent: true,
-        htmlLink: item.htmlLink
+        htmlLink: item.htmlLink,
+        googleStart: item.start,
+        googleEnd: item.end
       };
     });
 

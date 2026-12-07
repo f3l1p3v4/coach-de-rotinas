@@ -1,6 +1,7 @@
-import { appData } from '../../services/workspaceStore';
+import { workspaceStore } from '../../services/workspaceStore';
+import { calendarSync } from '../../services/calendarSync';
 import AppIcon from '../AppIcon';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useSyncExternalStore } from 'react';
 import { 
   CalendarBlank, 
   CaretLeft, 
@@ -17,14 +18,11 @@ import { toast } from '../../services/notifications';
 import { 
   signInWithGoogleCalendar, 
   getGoogleAccessToken, 
-  fetchGoogleEvents, 
   createGoogleEvent 
 } from '../../services/googleCalendarService';
 import { supabase } from '../../lib/supabaseClient';
 
 import './styles.css';
-
-const DEFAULT_EVENTS = [];
 
 const EVENT_COLORS = [
   '#10b981', // Verde
@@ -82,13 +80,7 @@ function GoogleCalendarLogo({ size = 28 }) {
 function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
   const [viewMode, setViewMode] = useState('month'); // 'month' ou 'week'
   const [currentDate, setCurrentDate] = useState(new Date());
-  const [events, setEvents] = useState(() => {
-    const saved = appData.getItem('google_calendar_events');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) {}
-    }
-    return DEFAULT_EVENTS;
-  });
+  const events = useSyncExternalStore(workspaceStore.subscribe, workspaceStore.getSnapshot).data.google_calendar_events || [];
 
   const [googleToken, setGoogleToken] = useState(null);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -112,29 +104,18 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
     setIsSyncing(true);
     setSyncStatusMsg('Sincronizando com Google Calendar...');
     try {
-      const startRange = new Date(dateRef.getFullYear(), dateRef.getMonth() - 1, 1).toISOString();
-      const endRange = new Date(dateRef.getFullYear(), dateRef.getMonth() + 2, 0, 23, 59, 59).toISOString();
-
-      const res = await fetchGoogleEvents(token, startRange, endRange);
-      
+      const res = await calendarSync.sync(token, dateRef);
+      if (res.stale) return;
       if (res.isUnauthorized) {
         setGoogleToken(null);
         setSyncStatusMsg('Sessão do Google expirada. Clique em "Conectar Google Agenda".');
         return;
       }
-
       if (res.error) {
         setSyncStatusMsg(`Erro ao conectar com Google: ${res.error}`);
         return;
       }
-
-      const fetchedList = res.events || [];
-      const firstDay = startRange.slice(0, 10);
-      const lastDay = endRange.slice(0, 10);
-      setEvents(previous => {
-        const kept = previous.filter(event => event.date < firstDay || event.date > lastDay);
-        return [...new Map([...kept, ...fetchedList].map(event => [event.id, event])).values()];
-      });
+      const fetchedList = res.events;
       if (fetchedList.length > 0) {
         setSyncStatusMsg(`Sincronizado! ${fetchedList.length} evento(s) carregado(s).`);
       } else {
@@ -152,7 +133,8 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
     let authSub = null;
     if (supabase) {
       const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-        if (session?.provider_token) {
+        const current = workspaceStore.getSnapshot();
+        if (session?.provider_token && current.ready && current.userId === session.user?.id) {
           setGoogleToken(session.provider_token);
           loadRealGoogleEvents(session.provider_token, currentDate);
         }
@@ -161,9 +143,11 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
     }
 
     async function checkGoogleAuthAndFetch() {
+      const identity = workspaceStore.getSnapshot();
       try {
         const token = await getGoogleAccessToken();
-        if (token) {
+        const current = workspaceStore.getSnapshot();
+        if (token && current.ready && current.userId === identity.userId && current.generation === identity.generation) {
           setGoogleToken(token);
           loadRealGoogleEvents(token, currentDate);
         }
@@ -187,16 +171,11 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
     }
   };
 
-  useEffect(() => {
-    if (Array.isArray(events)) {
-      appData.setItem('google_calendar_events', JSON.stringify(events));
-      window.dispatchEvent(new CustomEvent('google-calendar-events-updated', { detail: events }));
-    }
-  }, [events]);
 
   const handlePrev = () => {
     const d = new Date(currentDate);
     if (viewMode === 'month') {
+      d.setDate(1);
       d.setMonth(d.getMonth() - 1);
     } else {
       d.setDate(d.getDate() - 7);
@@ -207,6 +186,7 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
   const handleNext = () => {
     const d = new Date(currentDate);
     if (viewMode === 'month') {
+      d.setDate(1);
       d.setMonth(d.getMonth() + 1);
     } else {
       d.setDate(d.getDate() + 7);
@@ -231,27 +211,27 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
       description: newDesc.trim()
     };
 
+    const identity = workspaceStore.getSnapshot();
     setIsSyncing(true);
     try {
-      if (googleToken) {
-        await createGoogleEvent(googleToken, newEvt);
-        setSyncStatusMsg('Evento criado no seu Google Calendar!');
-      }
+      if (!googleToken) throw new Error('Conecte sua Google Agenda para criar o evento.');
+      await createGoogleEvent(googleToken, newEvt);
+      const current = workspaceStore.getSnapshot();
+      if (!current.ready || current.userId !== identity.userId || current.generation !== identity.generation) return;
+      setNewTitle('');
+      setNewDesc('');
+      setIsAddingEvent(false);
+      await loadRealGoogleEvents(googleToken, new Date(`${newDate}T12:00:00`));
     } catch (err) {
-      console.warn('Erro ao salvar no Google Calendar:', err);
+      toast.error(err.message || 'Erro ao salvar no Google Calendar.');
     } finally {
       setIsSyncing(false);
     }
-
-    setEvents(prev => [...prev, newEvt]);
-    setNewTitle('');
-    setNewDesc('');
-    setIsAddingEvent(false);
   };
 
   const handleDeleteEvent = (id, e) => {
     if (e) e.stopPropagation();
-    setEvents(prev => prev.filter(evt => evt.id !== id));
+    calendarSync.update(prev => prev.filter(evt => evt.id !== id));
   };
 
   const handleOpenEventDetail = (evt) => {
