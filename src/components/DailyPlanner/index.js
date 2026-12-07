@@ -1,7 +1,7 @@
 import { appData, workspaceStore } from '../../services/workspaceStore';
 import { calendarSync } from '../../services/calendarSync';
 import AppIcon from '../AppIcon';
-import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
+import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 import { PlusCircle, User, CaretLeft, CaretRight, CalendarBlank } from '@phosphor-icons/react';
@@ -29,16 +29,11 @@ import {
 
 import './styles.css';
 import { rollOverPendingTasks } from '../../utils/tasks';
+import { todayString as getTodayString } from '../../utils/workspaceData';
+import { isTaskForDate, resolveTaskOccurrence, completeOccurrenceHistory, markOccurrenceDeleted, deleteRecurringDate, endRecurrence, resetOccurrenceHistory, setRecurringOccurrenceStatus, resetRecurringOccurrence } from '../../utils/taskOccurrences';
+import usePlannerTimer from '../../hooks/usePlannerTimer';
 
 const EMPTY_CALENDAR_EVENTS = [];
-
-const getTodayString = () => {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
 
 const getFormattedDateLabel = (dateStr) => {
   if (!dateStr) return '';
@@ -146,9 +141,6 @@ function DailyPlanner({
   useEffect(() => {
     appData.setItem('selected_planner_profile', selectedProfile);
   }, [selectedProfile]);
-  const [activeTimer, setActiveTimer] = useState({ taskId: null, totalSeconds: 0, phase: 'Focus', isRunning: false, pomodoroCycle: 0, type: null, config: null });
-  const [currentTimeDisplay, setCurrentTimeDisplay] = useState('00:00');
-  const audioContextRef = useRef(null);
   const loadedUserIdRef = useRef(null);
 
   const [internalTemplates, setInternalTemplates] = useState(() => {
@@ -549,194 +541,6 @@ function DailyPlanner({
     e.dataTransfer.dropEffect = 'copy';
   };
 
-  const speak = useCallback((text) => {
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = 'pt-BR';
-      utterance.rate = 1;
-      window.speechSynthesis.speak(utterance);
-    }
-  }, []);
-
-  const playBeep = useCallback(() => {
-    if (!audioContextRef.current) return;
-    const ctx = audioContextRef.current;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    gain.gain.setValueAtTime(0.1, ctx.currentTime);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.5);
-  }, []);
-
-  const startNextPhase = useCallback(() => {
-    const { taskId, phase, pomodoroCycle, config } = activeTimer;
-    let nextPhase = 'Focus';
-    let nextCycle = pomodoroCycle;
-    let durationMinutes = config.Focus;
-    let speechMessage = '';
-
-    if (phase === 'Focus') {
-      onPomodoroComplete();
-      nextCycle += 1;
-      if (nextCycle % config.cycles === 0) {
-        nextPhase = 'LongBreak';
-        durationMinutes = config.LongBreak;
-        speechMessage = `Excelente trabalho! Você concluiu ${config.cycles} ciclos de foco. É hora do seu descanso longo de ${config.LongBreak} minutos. Pode relaxar!`;
-      } else {
-        nextPhase = 'ShortBreak';
-        durationMinutes = config.ShortBreak;
-        speechMessage = `Parabéns! Ciclo de foco concluído. É hora da sua pausa curta de ${config.ShortBreak} minutos. Respire e relaxe um pouco!`;
-      }
-    } else {
-      nextPhase = 'Focus';
-      durationMinutes = config.Focus;
-      const taskText = tasks.find(t => t.id === taskId)?.text || 'sua tarefa';
-      speechMessage = `Pausa concluída! É hora de voltar ao foco na tarefa: ${taskText}. Bom trabalho!`;
-    }
-
-    speak(speechMessage);
-    playBeep();
-
-    setActiveTimer(prev => ({
-      ...prev,
-      phase: nextPhase,
-      totalSeconds: durationMinutes * 60,
-      pomodoroCycle: nextCycle,
-      isRunning: true
-    }));
-  }, [activeTimer, playBeep, speak, tasks, onPomodoroComplete]);
-
-  const handleCancelTimer = useCallback(() => {
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    setActiveTimer({ taskId: null, totalSeconds: 0, phase: 'Focus', isRunning: false, pomodoroCycle: 0, type: null, config: null });
-  }, []);
-
-  useEffect(() => {
-    let interval = null;
-    if (activeTimer.isRunning && activeTimer.totalSeconds > 0) {
-      interval = setInterval(() => {
-        setActiveTimer(prev => ({ ...prev, totalSeconds: prev.totalSeconds - 1 }));
-      }, 1000);
-    } else if (activeTimer.isRunning && activeTimer.totalSeconds === 0) {
-      if (activeTimer.type === 'pomodoro') {
-        startNextPhase();
-      } else {
-        const completedTask = tasks.find(t => t.id === activeTimer.taskId);
-        const endMessage = `Tempo para ${completedTask?.text || 'a tarefa'} concluído!`;
-        speak(endMessage);
-        toast.success(endMessage, { icon: <AppIcon name="trophy" /> });
-        handleCancelTimer();
-      }
-    }
-    return () => clearInterval(interval);
-  }, [activeTimer, startNextPhase, tasks, speak, handleCancelTimer]);
-
-  const handleStartTimer = (taskId, config, type) => {
-    if (!audioContextRef.current) {
-      audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)();
-    }
-    const currentTask = tasks.find(t => t.id === taskId) || calendarTasksForSelectedDate.find(t => t.id === taskId);
-    speak(`Iniciando ${config.ShortBreak ? 'ciclo' : 'timer'} de ${config.Focus} minutos para a tarefa ${currentTask?.text || 'selecionada'}.`);
-
-    const nowIso = new Date().toISOString();
-    const historyKey = `${taskId}_${selectedDate}`;
-
-    // 1. Grava o horário de início única e exclusivamente no histórico da data selecionada
-    setTaskHistory(prev => {
-      const existing = prev[historyKey] || {};
-      if (existing.startedAt) return prev;
-      return {
-        ...prev,
-        [historyKey]: {
-          ...existing,
-          id: historyKey,
-          taskId: String(taskId),
-          date: selectedDate,
-          status: existing.status || 'pending',
-          observation: existing.observation || '',
-          completedAt: existing.completedAt || null,
-          startedAt: nowIso,
-          subtasks: existing.subtasks || (currentTask?.subtasks ? currentTask.subtasks.map(st => ({ ...st, completed: false })) : [])
-        }
-      };
-    });
-
-    // 2. Se for tarefa comum e NÃO for recorrente, atualiza em tasks apenas para a data correspondente
-    setTasks(prev => prev.map(t => {
-      if (t.id === taskId && !t.isRecurring && (t.date === selectedDate || (!t.date && selectedDate === todayStr))) {
-        return {
-          ...t,
-          startedAt: t.startedAt || nowIso
-        };
-      }
-      return t;
-    }));
-
-    setActiveTimer({ taskId, totalSeconds: config.Focus * 60, phase: 'Focus', isRunning: true, pomodoroCycle: 0, type, config });
-  };
-
-  const handlePauseResumeTimer = () => {
-    if (activeTimer.totalSeconds > 0) {
-      setActiveTimer(prev => ({ ...prev, isRunning: !prev.isRunning }));
-    }
-  };
-
-  const getDayOfWeek = (dateStr) => {
-    if (!dateStr) return new Date().getDay();
-    const parts = String(dateStr).split('-');
-    if (parts.length === 3) {
-      const [y, m, d] = parts.map(Number);
-      // Usar 12:00:00 (meio-dia) para evitar desvios por fuso horário local/UTC
-      return new Date(y, m - 1, d, 12, 0, 0).getDay();
-    }
-    const parsed = new Date(dateStr);
-    return isNaN(parsed.getDay()) ? new Date().getDay() : parsed.getDay();
-  };
-
-  const isTaskForSelectedDate = (t, dateStr) => {
-    if (!t || !dateStr) return false;
-
-    // Se estiver marcado como deleted no taskHistory para esta data
-    const historyKey = `${t.id}_${dateStr}`;
-    if (taskHistory && taskHistory[historyKey]?.status === 'deleted') {
-      return false;
-    }
-
-    const dayOfWeek = getDayOfWeek(dateStr);
-
-    if (Boolean(t.isRecurring)) {
-      const days = (t.recurringDays || []).map(Number).filter(n => !isNaN(n));
-      // Se não há dias definidos na tarefa recorrente, não exibe
-      if (days.length === 0) return false;
-      // Só deve aparecer se o dia da semana atual estiver nos dias selecionados
-      if (!days.includes(dayOfWeek)) return false;
-      // Se tiver data de início/criação, não exibe em dias anteriores
-      if (t.date && /^\d{4}-\d{2}-\d{2}$/.test(t.date) && dateStr < t.date) {
-        return false;
-      }
-      // Se tiver data de término (recurringUntil), não exibe a partir desta data nem após ela
-      if (t.recurringUntil && /^\d{4}-\d{2}-\d{2}$/.test(t.recurringUntil) && dateStr >= t.recurringUntil) {
-        return false;
-      }
-      // Se esta data específica foi excluída da recorrência
-      if (Array.isArray(t.deletedDates) && t.deletedDates.includes(dateStr)) {
-        return false;
-      }
-      return true;
-    }
-
-    // Tarefa pontual: só deve aparecer na sua data exata
-    const taskDate = t.date || todayStr;
-    return taskDate === dateStr;
-  };
-
   const handleToggle = (id) => {
     const task = processedTasks.find(t => t.id === id);
     if (!task) return;
@@ -803,18 +607,10 @@ function DailyPlanner({
     }
 
     const currentTask = processedTasks.find(t => t.id === taskId);
-    const historyKey = `${taskId}_${selectedDate}`;
     const nowIso = new Date().toISOString();
 
     if (currentTask && !currentTask.isRecurring) {
-      const existing = taskHistory[historyKey] || {};
-      const nextHistory = { ...taskHistory, [historyKey]: {
-        ...existing, id: historyKey, taskId: String(taskId), date: selectedDate,
-        status, observation: observation || '',
-        completedAt: (status === 'completed' || status === 'failed') ? nowIso : null,
-        startedAt: currentTask.startedAt || existing.startedAt || null,
-        subtasks: currentTask.subtasks || existing.subtasks || []
-      } };
+      const nextHistory = completeOccurrenceHistory(taskHistory, taskId, selectedDate, status, observation, nowIso, currentTask);
       const nextTasks = tasks.map(t => t.id === taskId && (t.date === selectedDate || (!t.date && selectedDate === todayStr))
         ? { ...t, status, completed: status === 'completed', observation: observation || '',
           completedAt: (status === 'completed' || status === 'failed') ? nowIso : null }
@@ -827,59 +623,14 @@ function DailyPlanner({
       return;
     }
 
-    // 1. Grava no taskHistory a ocorrência exclusiva deste dia
-    setTaskHistory(prev => {
-      const existing = prev[historyKey] || {};
-      return {
-        ...prev,
-        [historyKey]: {
-          ...existing,
-          id: historyKey,
-          taskId: String(taskId),
-          date: selectedDate,
-          status,
-          observation: observation || '',
-          completedAt: (status === 'completed' || status === 'failed') ? nowIso : null,
-          startedAt: currentTask?.startedAt || existing.startedAt || null,
-          subtasks: currentTask?.subtasks || existing.subtasks || []
-        }
-      };
-    });
+    setTaskHistory(prev => completeOccurrenceHistory(prev, taskId, selectedDate, status, observation, nowIso, currentTask));
 
     // 2. Mantém compatibilidade com a tabela base tasks
     setTasks(prev => prev.map(t => {
       if (t.id !== taskId) return t;
 
       if (t.isRecurring) {
-        const currentDates = Array.isArray(t.completedDates) ? t.completedDates : [];
-        const currentFailedDates = Array.isArray(t.failedDates) ? t.failedDates : [];
-        const currentObs = { ...(t.dateObservations || {}) };
-
-        let updatedDates = currentDates.filter(d => d !== selectedDate);
-        let updatedFailedDates = currentFailedDates.filter(d => d !== selectedDate);
-
-        if (status === 'completed') {
-          updatedDates.push(selectedDate);
-        } else if (status === 'failed') {
-          updatedFailedDates.push(selectedDate);
-        }
-
-        if (observation) {
-          currentObs[selectedDate] = observation;
-        } else {
-          delete currentObs[selectedDate];
-        }
-
-        const isTodayDone = selectedDate === todayStr ? (status === 'completed') : (updatedDates.includes(todayStr));
-        const { startedAt, completedAt, ...cleanRecurring } = t;
-        return {
-          ...cleanRecurring,
-          completedDates: updatedDates,
-          failedDates: updatedFailedDates,
-          dateObservations: currentObs,
-          completed: isTodayDone,
-          status: selectedDate === todayStr ? status : t.status
-        };
+        return setRecurringOccurrenceStatus(t, selectedDate, todayStr, status, observation);
       }
 
       if (t.date === selectedDate || (!t.date && selectedDate === todayStr)) {
@@ -924,18 +675,7 @@ function DailyPlanner({
         return next;
       });
 
-      setTaskHistory(prev => {
-        const next = { ...prev };
-        if (next[historyKey]) {
-          next[historyKey] = {
-            ...next[historyKey],
-            status: 'pending',
-            observation: '',
-            completedAt: null
-          };
-        }
-        return next;
-      });
+      setTaskHistory(prev => resetOccurrenceHistory(prev, historyKey));
 
       setTaskForCompletion(null);
       toast.info('Compromisso voltou para o estado pendente.');
@@ -943,43 +683,13 @@ function DailyPlanner({
     }
 
     const historyKey = `${taskId}_${selectedDate}`;
-    setTaskHistory(prev => {
-      const next = { ...prev };
-      if (next[historyKey]) {
-        next[historyKey] = {
-          ...next[historyKey],
-          status: 'pending',
-          observation: '',
-          completedAt: null
-        };
-      }
-      return next;
-    });
+    setTaskHistory(prev => resetOccurrenceHistory(prev, historyKey));
 
     setTasks(prev => prev.map(t => {
       if (t.id !== taskId) return t;
 
       if (t.isRecurring) {
-        const currentDates = Array.isArray(t.completedDates) ? t.completedDates : [];
-        const currentFailedDates = Array.isArray(t.failedDates) ? t.failedDates : [];
-        const currentObs = { ...(t.dateObservations || {}) };
-
-        delete currentObs[selectedDate];
-
-        const updatedDates = currentDates.filter(d => d !== selectedDate);
-        const updatedFailedDates = currentFailedDates.filter(d => d !== selectedDate);
-
-        const isTodayDone = selectedDate === todayStr ? false : (updatedDates.includes(todayStr));
-
-        const { startedAt, completedAt, ...cleanRecurring } = t;
-        return {
-          ...cleanRecurring,
-          completedDates: updatedDates,
-          failedDates: updatedFailedDates,
-          dateObservations: currentObs,
-          completed: isTodayDone,
-          status: selectedDate === todayStr ? 'pending' : t.status
-        };
+        return resetRecurringOccurrence(t, selectedDate, todayStr);
       }
 
       if (t.date === selectedDate || (!t.date && selectedDate === todayStr)) {
@@ -1037,31 +747,8 @@ function DailyPlanner({
     const taskId = taskToDelete.id;
     if (activeTimer.taskId === taskId) handleCancelTimer();
 
-    const historyKey = `${taskId}_${selectedDate}`;
-
-    // 1. Marca no taskHistory como deleted para sincronização em nuvem
-    setTaskHistory(prev => ({
-      ...prev,
-      [historyKey]: {
-        ...(prev[historyKey] || {}),
-        id: historyKey,
-        taskId: String(taskId),
-        date: selectedDate,
-        status: 'deleted',
-        completedAt: null
-      }
-    }));
-
-    // 2. Adiciona a data no array deletedDates da tarefa
-    setTasks(prev => prev.map(t => {
-      if (t.id !== taskId) return t;
-      const currentDeleted = Array.isArray(t.deletedDates) ? t.deletedDates : [];
-      if (currentDeleted.includes(selectedDate)) return t;
-      return {
-        ...t,
-        deletedDates: [...currentDeleted, selectedDate]
-      };
-    }));
+    setTaskHistory(prev => markOccurrenceDeleted(prev, taskId, selectedDate));
+    setTasks(prev => prev.map(t => t.id === taskId ? deleteRecurringDate(t, selectedDate) : t));
 
     setTaskToDelete(null);
     toast.success('Tarefa removida apenas deste dia.');
@@ -1072,14 +759,7 @@ function DailyPlanner({
     const taskId = taskToDelete.id;
     if (activeTimer.taskId === taskId) handleCancelTimer();
 
-    // Define recurringUntil como a data selecionada (interrompe repetições a partir desta data)
-    setTasks(prev => prev.map(t => {
-      if (t.id !== taskId) return t;
-      return {
-        ...t,
-        recurringUntil: selectedDate
-      };
-    }));
+    setTasks(prev => prev.map(t => t.id === taskId ? endRecurrence(t, selectedDate) : t));
 
     setTaskToDelete(null);
     toast.success('Tarefa cancelada a partir deste dia.');
@@ -1127,7 +807,7 @@ function DailyPlanner({
 
       // Tarefas deste dia pertencentes a este período
       const periodTasks = allTasks.filter(t =>
-        isTaskForSelectedDate(t, selectedDate) && getPeriod(t) === activePeriod
+        isTaskForDate(t, selectedDate, taskHistory, todayStr) && getPeriod(t) === activePeriod
       );
 
       const oldIndex = periodTasks.findIndex(t => t.id === active.id);
@@ -1182,16 +862,6 @@ function DailyPlanner({
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
 
-  const formatTime = (totalSeconds) => {
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-  };
-
-  useEffect(() => {
-    setCurrentTimeDisplay(formatTime(activeTimer.totalSeconds));
-  }, [activeTimer.totalSeconds]);
-
   const getPeriod = (t) => {
     if (!t) return 'Manhã';
     if (t.period) return t.period;
@@ -1203,7 +873,7 @@ function DailyPlanner({
   };
 
   const todayStr = getTodayString();
-  const tasksForSelectedDate = tasks.filter(t => isTaskForSelectedDate(t, selectedDate));
+  const tasksForSelectedDate = tasks.filter(t => isTaskForDate(t, selectedDate, taskHistory, todayStr));
 
   const uniqueCalendarMap = new Map();
   const existingTitles = new Set(
@@ -1306,6 +976,10 @@ function DailyPlanner({
     };
   });
 
+  const { activeTimer, currentTimeDisplay, handleStartTimer, handlePauseResumeTimer, handleCancelTimer } = usePlannerTimer({
+    tasks, calendarTasksForSelectedDate, selectedDate, todayStr, setTasks, setTaskHistory, onPomodoroComplete
+  });
+
   const allTasksForSelectedDate = [...tasksForSelectedDate, ...calendarTasksForSelectedDate];
 
   const profileCounts = {};
@@ -1328,75 +1002,7 @@ function DailyPlanner({
     return taskCat === selCat;
   });
 
-  const processedTasks = filteredTasks.map(t => {
-      if (t.isCalendarEvent) {
-        return t;
-      }
-
-      const historyKey = `${t.id}_${selectedDate}`;
-      const historyEntry = taskHistory[historyKey];
-
-      let status = 'pending';
-      let completed = false;
-      let observation = '';
-      let completedAt = null;
-      let startedAt = null;
-
-      if (historyEntry) {
-        status = historyEntry.status || 'pending';
-        completed = status === 'completed';
-        observation = historyEntry.observation || '';
-        completedAt = historyEntry.completedAt || null;
-        startedAt = historyEntry.startedAt || null;
-      } else {
-        // Fallback para tarefas salvas antes da migração para taskHistory
-        if (t.isRecurring) {
-          const completedDates = Array.isArray(t.completedDates) ? t.completedDates : [];
-          const failedDates = Array.isArray(t.failedDates) ? t.failedDates : [];
-          const dateObservations = t.dateObservations || {};
-
-          if (completedDates.includes(selectedDate)) {
-            status = 'completed';
-            completed = true;
-          } else if (failedDates.includes(selectedDate)) {
-            status = 'failed';
-            completed = false;
-          }
-          observation = dateObservations[selectedDate] || '';
-          startedAt = null;
-          completedAt = null;
-        } else if (t.date === selectedDate || (!t.date && selectedDate === todayStr)) {
-          status = t.status || (t.completed ? 'completed' : 'pending');
-          completed = status === 'completed';
-          observation = t.observation || '';
-          completedAt = t.completedAt || null;
-          startedAt = t.startedAt || null;
-        }
-      }
-
-      // Subtarefas isoladas para o dia:
-      // Se houver histórico salvo no dia, usa-o; caso contrário, deriva do modelo base com completed: false
-      const baseSubtasks = Array.isArray(t.subtasks) ? t.subtasks : [];
-      let daySubtasks = [];
-      if (historyEntry && Array.isArray(historyEntry.subtasks) && historyEntry.subtasks.length > 0) {
-        daySubtasks = historyEntry.subtasks;
-      } else {
-        daySubtasks = baseSubtasks.map(st => ({
-          ...st,
-          completed: false
-        }));
-      }
-
-      return {
-        ...t,
-        status,
-        completed,
-        observation,
-        completedAt,
-        startedAt,
-        subtasks: daySubtasks
-      };
-    });
+  const processedTasks = filteredTasks.map(t => resolveTaskOccurrence(t, selectedDate, todayStr, taskHistory));
 
   const PERIOD_NAMES = ['Manhã', 'Tarde', 'Noite'];
   const groupedPeriodTasks = PERIOD_NAMES.map(pName => {
