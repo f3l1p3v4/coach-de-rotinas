@@ -104,7 +104,8 @@ export function createWorkspaceStore(client) {
       assertReady(userId);
       if (!WORKSPACE_KEYS.includes(key)) throw new Error(`Campo de dados não permitido: ${key}`);
       if (snapshot.error) throw snapshot.error;
-      if (snapshot.persistedKeys.includes(key) && JSON.stringify(snapshot.data[key]) === JSON.stringify(value)) return;
+      const staged = Object.prototype.hasOwnProperty.call(pending, key) || Object.prototype.hasOwnProperty.call(inFlight?.patch || {}, key);
+      if ((snapshot.persistedKeys.includes(key) || staged) && JSON.stringify(snapshot.data[key]) === JSON.stringify(value)) return;
       const safeValue = copy(value);
       pending[key] = safeValue;
       emit({ data: { ...snapshot.data, [key]: safeValue }, status: 'saving' });

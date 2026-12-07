@@ -7,6 +7,13 @@ export async function syncUserTasks(userId, tasks) {
   workspaceStore.write('daily_tasks', tasks.map(normalizeTask), userId);
   await workspaceStore.flush();
 }
+// Stage related collections before flushing so save_workspace commits one patch.
+export async function syncTaskChanges(userId, { tasks, history, templates }) {
+  if (tasks) workspaceStore.write('daily_tasks', tasks.map(normalizeTask), userId);
+  if (history) workspaceStore.write('daily_task_history', history, userId);
+  if (templates) workspaceStore.write('custom_task_templates', templates.map(normalizeTask), userId);
+  await workspaceStore.flush();
+}
 export async function deleteUserTask(userId, taskId) {
   const tasks = workspaceStore.read('daily_tasks', userId);
   workspaceStore.write('daily_tasks', tasks.filter(task => String(task.id) !== String(taskId)), userId);

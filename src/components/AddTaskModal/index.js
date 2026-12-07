@@ -118,7 +118,6 @@ function AddTaskModal({ isOpen, onClose, onAddTask, taskTemplates, selectedDate,
       startedAt: null,
     };
     onAddTask(newTask, saveAsTemplate);
-    toast.success(saveAsTemplate ? 'Tarefa e modelo criados com sucesso!' : 'Tarefa criada com sucesso!');
     onClose();
   };
 

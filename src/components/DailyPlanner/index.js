@@ -8,7 +8,8 @@ import { toast } from '../../services/notifications';
 import {
   syncUserTasks,
   deleteUserTask,
-  syncUserTaskHistory
+  syncUserTaskHistory,
+  syncTaskChanges
 } from '../../services/supabaseService';
 
 import TodoItem from '../TodoItem';
@@ -425,7 +426,8 @@ function DailyPlanner({
       isRecurring: Boolean(newTask.isRecurring),
       recurringDays: newTask.isRecurring ? (newTask.recurringDays || []).map(Number).filter(n => !isNaN(n)) : []
     };
-    setTasks(prevTasks => [...prevTasks, taskWithDate]);
+    const nextTasks = [...tasks, taskWithDate];
+    let nextTemplates;
     if (saveAsTemplate) {
       const newTemplate = {
         id: Date.now().toString(),
@@ -438,8 +440,13 @@ function DailyPlanner({
         isRecurring: Boolean(newTask.isRecurring),
         recurringDays: newTask.isRecurring ? (newTask.recurringDays || []).map(Number).filter(n => !isNaN(n)) : []
       };
-      setTemplates(prev => [...prev, newTemplate]);
+      nextTemplates = [...templates, newTemplate];
     }
+    // Update the store before React effects observe the same values.
+    const saving = syncTaskChanges(user.id, { tasks: nextTasks, templates: nextTemplates });
+    setTasks(nextTasks);
+    if (nextTemplates) setTemplates(nextTemplates);
+    saving.then(() => toast.success(saveAsTemplate ? 'Tarefa e modelo criados com sucesso!' : 'Tarefa criada com sucesso!')).catch(() => {});
   };
 
   const handleUpdateTask = async (updatedTask) => {
@@ -831,6 +838,27 @@ function DailyPlanner({
     const historyKey = `${taskId}_${selectedDate}`;
     const nowIso = new Date().toISOString();
 
+    if (currentTask && !currentTask.isRecurring) {
+      const existing = taskHistory[historyKey] || {};
+      const nextHistory = { ...taskHistory, [historyKey]: {
+        ...existing, id: historyKey, taskId: String(taskId), date: selectedDate,
+        status, observation: observation || '',
+        completedAt: (status === 'completed' || status === 'failed') ? nowIso : null,
+        startedAt: currentTask.startedAt || existing.startedAt || null,
+        subtasks: currentTask.subtasks || existing.subtasks || []
+      } };
+      const nextTasks = tasks.map(t => t.id === taskId && (t.date === selectedDate || (!t.date && selectedDate === todayStr))
+        ? { ...t, status, completed: status === 'completed', observation: observation || '',
+          completedAt: (status === 'completed' || status === 'failed') ? nowIso : null }
+        : t);
+      const saving = syncTaskChanges(user.id, { tasks: nextTasks, history: nextHistory });
+      setTasks(nextTasks);
+      setTaskHistory(nextHistory);
+      setTaskForCompletion(null);
+      saving.then(() => toast.success(status === 'completed' ? 'Tarefa concluída!' : 'Tarefa marcada como não concluída.')).catch(() => {});
+      return;
+    }
+
     // 1. Grava no taskHistory a ocorrência exclusiva deste dia
     setTaskHistory(prev => {
       const existing = prev[historyKey] || {};
@@ -1030,9 +1058,10 @@ function DailyPlanner({
 
     // Tarefa simples (não recorrente): apaga diretamente
     if (activeTimer.taskId === id) handleCancelTimer();
-    setTasks(prev => prev.filter(t => t.id !== id));
-    deleteUserTask(user.id, id).catch(() => {});
-    toast.success('Tarefa removida.');
+    const nextTasks = tasks.filter(t => t.id !== id);
+    const saving = syncTaskChanges(user.id, { tasks: nextTasks });
+    setTasks(nextTasks);
+    saving.then(() => toast.success('Tarefa removida.')).catch(() => {});
   };
 
   const handleDeleteSingleDay = () => {
