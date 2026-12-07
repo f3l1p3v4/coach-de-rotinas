@@ -23,12 +23,12 @@ const getTodayString = () => {
 
 function WorkspaceApp({ user }) {
   const [mobileCard, setMobileCard] = useState(null);
-  const [, setPomodoroCount] = useState(() => JSON.parse(appData.getItem('focus_scores') || '{}')[getTodayString()] || 0);
-  const [isDarkMode, setIsDarkMode] = useState(() => appData.getItem('theme') === 'dark');
+  const [, setPomodoroCount] = useState(() => user ? JSON.parse(appData.getItem('focus_scores') || '{}')[getTodayString()] || 0 : 0);
+  const [isDarkMode, setIsDarkMode] = useState(() => Boolean(user) && appData.getItem('theme') === 'dark');
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [calendarTaskToAdd, setCalendarTaskToAdd] = useState(null);
   const [selectedDate, setSelectedDate] = useState(() => {
-    const saved = appData.getItem('selected_planner_date');
+    const saved = user ? appData.getItem('selected_planner_date') : null;
     if (saved && /^\d{4}-\d{2}-\d{2}$/.test(saved)) {
       return saved;
     }
@@ -36,12 +36,12 @@ function WorkspaceApp({ user }) {
   });
 
   useEffect(() => {
-    appData.setItem('selected_planner_date', selectedDate);
-  }, [selectedDate]);
+    if (user) appData.setItem('selected_planner_date', selectedDate);
+  }, [selectedDate, user]);
 
   const [templates, setTemplates] = useState(() => {
     try {
-      const saved = appData.getItem('custom_task_templates');
+      const saved = user ? appData.getItem('custom_task_templates') : null;
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed.map(migrateTaskProfile);
@@ -57,8 +57,8 @@ function WorkspaceApp({ user }) {
   }, []);
 
   useEffect(() => {
-    syncUserTemplates(user.id, templates).catch(() => {});
-  }, [templates, user.id]);
+    if (user) syncUserTemplates(user.id, templates).catch(() => {});
+  }, [templates, user]);
 
   const handleAddTemplate = (newTemplate) => {
     setTemplates(prev => [...prev, newTemplate]);
@@ -79,7 +79,7 @@ function WorkspaceApp({ user }) {
   const toggleDarkMode = () => {
     setIsDarkMode(prev => {
       const newTheme = !prev ? 'dark' : 'light';
-      appData.setItem('theme', newTheme);
+      if (user) appData.setItem('theme', newTheme);
       document.documentElement.setAttribute('data-theme', newTheme);
       return !prev;
     });
@@ -94,6 +94,7 @@ function WorkspaceApp({ user }) {
   };
 
   const toggleMobileCard = (card) => {
+    if (!user) { setIsAuthModalOpen(true); return; }
     setMobileCard(prev => (prev === card ? null : card));
   };
 
@@ -191,5 +192,5 @@ function WorkspaceApp({ user }) {
 }
 
 export default function App() {
-  return <CloudGate>{user => <WorkspaceApp key={user.id} user={user} />}</CloudGate>;
+  return <CloudGate>{user => <WorkspaceApp key={user?.id || 'guest'} user={user} />}</CloudGate>;
 }

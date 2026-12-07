@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient';
 import { workspaceStore } from '../../services/workspaceStore';
-import AuthModal from '../AuthModal';
 import AppIcon from '../AppIcon';
 import './styles.css';
 
@@ -17,7 +16,6 @@ export function downloadWorkspace() {
 export default function CloudGate({ children }) {
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
-  const [authOpen, setAuthOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const userId = useRef(null);
   const cloud = useSyncExternalStore(workspaceStore.subscribe, workspaceStore.getSnapshot);
@@ -27,7 +25,7 @@ export default function CloudGate({ children }) {
     let authEventSeen = false;
     const applyUser = next => {
       if (!mounted) return;
-      if (userId.current !== (next?.id || null)) { workspaceStore.reset(); userId.current = next?.id || null; }
+      if (userId.current !== (next?.id || null) || (!next && workspaceStore.getSnapshot().userId)) { workspaceStore.reset(); userId.current = next?.id || null; }
       setUser(next); setAuthReady(true);
     };
     supabase.auth.getSession().then(({ data, error }) => {
@@ -57,12 +55,7 @@ export default function CloudGate({ children }) {
     } catch {} finally { setRetrying(false); }
   };
   if (!authReady) return <main className="cloud-screen"><p>Verificando sua conta...</p></main>;
-  if (!user) return <main className="cloud-screen">
-    <AppIcon name="target" size={52} /><h1>Focus Task</h1>
-    <p>{isSupabaseConfigured ? 'Entre na sua conta para acessar seus dados salvos na nuvem.' : 'Configure o Supabase para usar o Focus Task.'}</p>
-    {isSupabaseConfigured && <button onClick={() => setAuthOpen(true)}>Entrar ou criar conta</button>}
-    {authOpen && <AuthModal user={null} onClose={() => setAuthOpen(false)} onAuthSuccess={() => setAuthOpen(false)} />}
-  </main>;
+  if (!user) return <React.Fragment key="guest">{children(null)}</React.Fragment>;
   const correctAccount = cloud.ready && cloud.userId === user.id;
   const isConflict = cloud.errorKind === 'conflict';
   const isLoadError = cloud.errorOperation === 'load';
@@ -70,13 +63,13 @@ export default function CloudGate({ children }) {
   return <>
     {correctAccount ? <React.Fragment key={`${user.id}:${cloud.generation}`}>
       {children(user)}
-      <aside className="cloud-tools" aria-label="Dados na nuvem"><span role="status">{cloud.status === 'saved' ? 'Salvo no Supabase' : 'Salvando...'}</span></aside>
+      {cloud.status === 'saving' && !cloud.error && <div className="cloud-save-progress" role="progressbar" aria-label="Salvando alterações"><div className="cloud-save-progress__indicator" /></div>}
     </React.Fragment> : !cloud.error && <main className="cloud-screen"><p>Carregando seus dados do Supabase...</p></main>}
-    {(cloud.error || (correctAccount && cloud.status === 'saving')) && <div className="cloud-blocker" role="dialog" aria-modal="true" aria-label={cloud.error ? errorTitle : 'Salvando dados'}>
+    {cloud.error && <div className="cloud-blocker" role="dialog" aria-modal="true" aria-label={errorTitle}>
       <section className="cloud-panel">
-        <AppIcon name={cloud.error ? 'failed' : 'calendar'} size={32} />
-        <h2>{cloud.error ? errorTitle : 'Salvando no Supabase...'}</h2>
-        <p>{cloud.error?.message || 'Aguarde a confirmação do banco.'}</p>
+        <AppIcon name="failed" size={32} />
+        <h2>{errorTitle}</h2>
+        <p>{cloud.error.message}</p>
         {cloud.error && <>
           {!isConflict && <button disabled={retrying} onClick={retry}>{retrying ? 'Tentando...' : 'Tentar novamente'}</button>}
           {correctAccount && <>

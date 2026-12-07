@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom";
 import React from 'react';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import CloudGate from './index';
 import { workspaceStore } from '../../services/workspaceStore';
 import { supabase } from '../../lib/supabaseClient';
@@ -29,6 +29,20 @@ async function showCloud(snapshot) {
   render(<CloudGate>{() => <div>Planejador</div>}</CloudGate>);
   await screen.findByRole('dialog');
 }
+
+test('saving shows a non-blocking progress bar until the remote confirmation', async () => {
+  let current = state({ status: 'saving', error: null });
+  let notify;
+  workspaceStore.getSnapshot.mockImplementation(() => current);
+  workspaceStore.subscribe.mockImplementation(listener => { notify = listener; return () => {}; });
+  render(<CloudGate>{() => <div>Planejador</div>}</CloudGate>);
+  const progress = await screen.findByRole('progressbar', { name: 'Salvando alterações' });
+  expect(progress).not.toHaveAttribute('aria-valuenow');
+  expect(screen.getByText('Planejador')).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  act(() => { current = { ...current, status: 'saved' }; notify(); });
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+});
 
 test('load failure identifies account loading and retries loading without offering an export', async () => {
   await showCloud(state({ ready: false, errorOperation: 'load', errorKind: 'load' }));

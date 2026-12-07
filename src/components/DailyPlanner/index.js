@@ -28,7 +28,7 @@ import {
 
 import './styles.css';
 import { rollOverPendingTasks } from '../../utils/tasks';
-import { todayString as getTodayString } from '../../utils/workspaceData';
+import { DEFAULT_PROFILES, todayString as getTodayString } from '../../utils/workspaceData';
 import { isTaskForDate, resolveTaskOccurrence, completeOccurrenceHistory, markOccurrenceDeleted, deleteRecurringDate, endRecurrence, resetOccurrenceHistory, setRecurringOccurrenceStatus, resetRecurringOccurrence } from '../../utils/taskOccurrences';
 import usePlannerTimer from '../../hooks/usePlannerTimer';
 
@@ -74,7 +74,8 @@ function DailyPlanner({
   selectedDate,
   setSelectedDate
 }) {
-  const [tasks, setTasks] = useState(() => JSON.parse(appData.getItem('daily_tasks') || '[]').map(migrateTaskProfile));
+  const userId = user?.id;
+  const [tasks, setTasks] = useState(() => user ? JSON.parse(appData.getItem('daily_tasks') || '[]').map(migrateTaskProfile) : []);
 
   const [isTasksLoaded, setIsTasksLoaded] = useState(false);
   const [historyLoadedFor, setHistoryLoadedFor] = useState(undefined);
@@ -84,21 +85,22 @@ function DailyPlanner({
   const [taskForObservation, setTaskForObservation] = useState(null);
   const [taskToDelete, setTaskToDelete] = useState(null);
   const [selectedProfile, setSelectedProfile] = useState(() => {
-    const saved = appData.getItem('selected_planner_profile');
+    const saved = user ? appData.getItem('selected_planner_profile') : null;
     return saved || 'Trabalho';
   });
   useEffect(() => {
-    appData.setItem('selected_planner_profile', selectedProfile);
-  }, [selectedProfile]);
+    if (userId) appData.setItem('selected_planner_profile', selectedProfile);
+  }, [selectedProfile, userId]);
   const loadedUserIdRef = useRef(null);
 
-  const [plannerProfiles, setPlannerProfiles] = useState(() => getStoredProfiles());
+  const [plannerProfiles, setPlannerProfiles] = useState(() => user ? getStoredProfiles() : DEFAULT_PROFILES);
 
-  const calendarEvents = useSyncExternalStore(workspaceStore.subscribe, workspaceStore.getSnapshot).data.google_calendar_events || EMPTY_CALENDAR_EVENTS;
+  const cloudSnapshot = useSyncExternalStore(workspaceStore.subscribe, workspaceStore.getSnapshot);
+  const calendarEvents = userId && cloudSnapshot.userId === userId ? (cloudSnapshot.data.google_calendar_events || EMPTY_CALENDAR_EVENTS) : EMPTY_CALENDAR_EVENTS;
 
   const [calendarCompletedMap, setCalendarCompletedMap] = useState(() => {
     try {
-      const saved = appData.getItem('calendar_completed_map');
+      const saved = user ? appData.getItem('calendar_completed_map') : null;
       if (saved) return JSON.parse(saved);
     } catch (e) {}
     return {};
@@ -106,7 +108,7 @@ function DailyPlanner({
 
   const [calendarStatusMap, setCalendarStatusMap] = useState(() => {
     try {
-      const saved = appData.getItem('calendar_status_map');
+      const saved = user ? appData.getItem('calendar_status_map') : null;
       if (saved) return JSON.parse(saved);
     } catch (e) {}
     return {};
@@ -114,7 +116,7 @@ function DailyPlanner({
 
   const [taskHistory, setTaskHistory] = useState(() => {
     try {
-      const saved = appData.getItem('daily_task_history');
+      const saved = user ? appData.getItem('daily_task_history') : null;
       if (saved) return JSON.parse(saved);
     } catch (e) {}
     return {};
@@ -122,7 +124,7 @@ function DailyPlanner({
 
   const [hiddenCalendarEventIds, setHiddenCalendarEventIds] = useState(() => {
     try {
-      const saved = appData.getItem('calendar_hidden_ids');
+      const saved = user ? appData.getItem('calendar_hidden_ids') : null;
       if (saved) return JSON.parse(saved);
     } catch (e) {}
     return {};
@@ -130,13 +132,14 @@ function DailyPlanner({
 
   const [calendarPriorityMap, setCalendarPriorityMap] = useState(() => {
     try {
-      const saved = appData.getItem('calendar_priority_map');
+      const saved = user ? appData.getItem('calendar_priority_map') : null;
       if (saved) return JSON.parse(saved);
     } catch (e) {}
     return {};
   });
 
   useEffect(() => {
+    if (!userId) return;
     const identity = workspaceStore.getSnapshot();
     async function syncCalendarSilently() {
       try {
@@ -150,17 +153,17 @@ function DailyPlanner({
       }
     }
     syncCalendarSilently();
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
-    const handleCatsChanged = () => setPlannerProfiles(getStoredProfiles());
+    const handleCatsChanged = () => setPlannerProfiles(userId ? getStoredProfiles() : DEFAULT_PROFILES);
     window.addEventListener('coach-profiles-changed', handleCatsChanged);
     return () => window.removeEventListener('coach-profiles-changed', handleCatsChanged);
-  }, []);
+  }, [userId]);
 
   // Efeito para adicionar tarefas vindas da Agenda
   useEffect(() => {
-    if (calendarTaskToAdd) {
+    if (userId && calendarTaskToAdd) {
       const taskDate = calendarTaskToAdd.date || selectedDate;
       const newTask = {
         id: `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
@@ -177,30 +180,31 @@ function DailyPlanner({
       setTasks(prev => [...prev, newTask]);
       if (onClearCalendarTaskToAdd) onClearCalendarTaskToAdd();
     }
-  }, [calendarTaskToAdd, selectedDate, onClearCalendarTaskToAdd]);
+  }, [calendarTaskToAdd, selectedDate, onClearCalendarTaskToAdd, userId]);
 
   useEffect(() => {
-    loadedUserIdRef.current = user.id;
+    if (!userId) return;
+    loadedUserIdRef.current = userId;
     setIsTasksLoaded(true);
-    setHistoryLoadedFor(user.id);
-  }, [user.id]);
+    setHistoryLoadedFor(userId);
+  }, [userId]);
 
   useEffect(() => {
-    if (isTasksLoaded && loadedUserIdRef.current === user.id) syncUserTasks(user.id, tasks).catch(() => {});
-  }, [tasks, user.id, isTasksLoaded]);
+    if (userId && isTasksLoaded && loadedUserIdRef.current === userId) syncUserTasks(userId, tasks).catch(() => {});
+  }, [tasks, userId, isTasksLoaded]);
 
   useEffect(() => {
-    if (isTasksLoaded) syncUserTaskHistory(user.id, taskHistory).catch(() => {});
-  }, [taskHistory, user.id, isTasksLoaded]);
+    if (userId && isTasksLoaded) syncUserTaskHistory(userId, taskHistory).catch(() => {});
+  }, [taskHistory, userId, isTasksLoaded]);
 
   useEffect(() => {
-    if (!isTasksLoaded || historyLoadedFor !== user.id) return;
+    if (!isTasksLoaded || historyLoadedFor !== userId) return;
     const rollOver = () => setTasks(prev => rollOverPendingTasks(prev, taskHistory));
     rollOver();
     const interval = setInterval(rollOver, 30000);
     window.addEventListener('focus', rollOver);
     return () => { clearInterval(interval); window.removeEventListener('focus', rollOver); };
-  }, [isTasksLoaded, historyLoadedFor, user.id, taskHistory]);
+  }, [isTasksLoaded, historyLoadedFor, userId, taskHistory]);
 
   // Migra status locais antigos de compromissos da Google Agenda para o taskHistory para sincronização na nuvem
   useEffect(() => {
@@ -320,6 +324,7 @@ function DailyPlanner({
   };
 
   const handleAddTask = (newTask, saveAsTemplate) => {
+    if (!userId) { onOpenAuthModal(); return; }
     const uniqueId = `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const taskWithDate = {
       ...newTask,
@@ -345,7 +350,7 @@ function DailyPlanner({
       nextTemplates = [...templates, newTemplate];
     }
     // Update the store before React effects observe the same values.
-    const saving = syncTaskChanges(user.id, { tasks: nextTasks, templates: nextTemplates });
+    const saving = syncTaskChanges(userId, { tasks: nextTasks, templates: nextTemplates });
     setTasks(nextTasks);
     if (nextTemplates) setTemplates(nextTemplates);
     saving.then(() => toast.success(saveAsTemplate ? 'Tarefa e modelo criados com sucesso!' : 'Tarefa criada com sucesso!')).catch(() => {});
@@ -444,6 +449,7 @@ function DailyPlanner({
   };
 
   const handleDropFromCalendar = (e) => {
+    if (!userId) { e.preventDefault(); onOpenAuthModal(); return; }
     e.preventDefault();
     try {
       const dataStr = e.dataTransfer.getData('application/json') || e.dataTransfer.getData('text/plain');
@@ -549,7 +555,7 @@ function DailyPlanner({
         ? { ...t, status, completed: status === 'completed', observation: observation || '',
           completedAt: (status === 'completed' || status === 'failed') ? nowIso : null }
         : t);
-      const saving = syncTaskChanges(user.id, { tasks: nextTasks, history: nextHistory });
+      const saving = syncTaskChanges(userId, { tasks: nextTasks, history: nextHistory });
       setTasks(nextTasks);
       setTaskHistory(nextHistory);
       setTaskForCompletion(null);
@@ -561,7 +567,7 @@ function DailyPlanner({
     const nextHistory = completeOccurrenceHistory(taskHistory, taskId, selectedDate, status, observation, nowIso, currentTask);
     const nextTasks = tasks.map(t => t.id === taskId
       ? setRecurringOccurrenceStatus(t, selectedDate, todayStr, status, observation) : t);
-    const saving = syncTaskChanges(user.id, { tasks: nextTasks, history: nextHistory });
+    const saving = syncTaskChanges(userId, { tasks: nextTasks, history: nextHistory });
     setTasks(nextTasks);
     setTaskHistory(nextHistory);
     setTaskForCompletion(null);
@@ -605,7 +611,7 @@ function DailyPlanner({
     if (currentTask?.isRecurring) {
       const nextHistory = resetOccurrenceHistory(taskHistory, historyKey);
       const nextTasks = tasks.map(t => t.id === taskId ? resetRecurringOccurrence(t, selectedDate, todayStr) : t);
-      const saving = syncTaskChanges(user.id, { tasks: nextTasks, history: nextHistory });
+      const saving = syncTaskChanges(userId, { tasks: nextTasks, history: nextHistory });
       setTasks(nextTasks);
       setTaskHistory(nextHistory);
       setTaskForCompletion(null);
@@ -666,7 +672,7 @@ function DailyPlanner({
     // Tarefa simples (não recorrente): apaga diretamente
     if (activeTimer.taskId === id) handleCancelTimer();
     const nextTasks = tasks.filter(t => t.id !== id);
-    const saving = syncTaskChanges(user.id, { tasks: nextTasks });
+    const saving = syncTaskChanges(userId, { tasks: nextTasks });
     setTasks(nextTasks);
     saving.then(() => toast.success('Tarefa removida.')).catch(() => {});
   };
@@ -678,7 +684,7 @@ function DailyPlanner({
 
     const nextHistory = markOccurrenceDeleted(taskHistory, taskId, selectedDate);
     const nextTasks = tasks.map(t => t.id === taskId ? deleteRecurringDate(t, selectedDate) : t);
-    const saving = syncTaskChanges(user.id, { tasks: nextTasks, history: nextHistory });
+    const saving = syncTaskChanges(userId, { tasks: nextTasks, history: nextHistory });
     setTasks(nextTasks);
     setTaskHistory(nextHistory);
     setTaskToDelete(null);
@@ -691,7 +697,7 @@ function DailyPlanner({
     if (activeTimer.taskId === taskId) handleCancelTimer();
 
     const nextTasks = tasks.map(t => t.id === taskId ? endRecurrence(t, selectedDate) : t);
-    const saving = syncTaskChanges(user.id, { tasks: nextTasks });
+    const saving = syncTaskChanges(userId, { tasks: nextTasks });
     setTasks(nextTasks);
     setTaskToDelete(null);
     saving.then(() => toast.success('Tarefa cancelada a partir deste dia.')).catch(() => {});
@@ -703,7 +709,7 @@ function DailyPlanner({
     if (activeTimer.taskId === taskId) handleCancelTimer();
 
     const nextTasks = tasks.filter(t => t.id !== taskId);
-    const saving = syncTaskChanges(user.id, { tasks: nextTasks });
+    const saving = syncTaskChanges(userId, { tasks: nextTasks });
     setTasks(nextTasks);
     setTaskToDelete(null);
     saving.then(() => toast.success('Todas as repetições da tarefa foram removidas.')).catch(() => {});
@@ -712,7 +718,7 @@ function DailyPlanner({
   const handleSelectCategory = (catName) => {
     setSelectedProfile(catName);
     try {
-      appData.setItem('selected_planner_profile', catName);
+      if (userId) appData.setItem('selected_planner_profile', catName);
     } catch (e) {}
   };
 
@@ -1030,7 +1036,7 @@ function DailyPlanner({
 
       <div className="planner-header">
         <h1>Focus Task <AppIcon name="target" size={36} className="brand-icon" /></h1>
-        <button className="add-task-button" onClick={() => setIsAddTaskModalOpen(true)}>
+        <button className="add-task-button" onClick={() => userId ? setIsAddTaskModalOpen(true) : onOpenAuthModal()}>
           <PlusCircle size={28} />
           <span>Nova Tarefa</span>
         </button>

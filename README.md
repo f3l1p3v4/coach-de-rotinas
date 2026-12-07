@@ -5,7 +5,7 @@ Planejador em português brasileiro para organizar tarefas por dia, perfil e cat
 ## Requisitos
 
 - Node.js 22 ou superior e npm (a versão instalada de `@supabase/supabase-js` requer Node 22).
-- Um projeto Supabase configurado, com autenticação e o schema compatível com as migrações deste repositório. O login é obrigatório.
+- Um projeto Supabase configurado, com autenticação e o schema compatível com as migrações deste repositório. O login é obrigatório para criar tarefas e acessar dados da conta; visitantes podem visualizar o planejador vazio.
 - Para conectar a Google Agenda, um projeto no Google Cloud com a Google Calendar API habilitada e OAuth configurado no Supabase.
 
 ## Instalação e execução local
@@ -28,7 +28,7 @@ O nome da variável é `REACT_APP_SUPABASE_ANON_KEY` mesmo se você usar uma cha
 npm start
 ```
 
-Abra `http://localhost:3000` e entre ou crie uma conta. Se a verificação de e-mail estiver habilitada no Supabase, confirme o endereço antes de entrar. Para evitar alterar dados de produção, use um projeto Supabase de desenvolvimento separado.
+Abra `http://localhost:3000`. O planejador vazio fica disponível sem login; para criar tarefas, entre ou crie uma conta. Se a verificação de e-mail estiver habilitada no Supabase, confirme o endereço antes de entrar. Para evitar alterar dados de produção, use um projeto Supabase de desenvolvimento separado.
 
 ## Supabase e persistência
 
