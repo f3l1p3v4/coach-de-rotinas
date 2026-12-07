@@ -1,10 +1,37 @@
-import { createGoogleEvent, deleteGoogleEvent, updateGoogleEvent } from './googleCalendarService';
+import { createGoogleEvent, deleteGoogleEvent, updateGoogleEvent, moveGoogleEvent } from './googleCalendarService';
 
 jest.mock('../lib/supabaseClient', () => ({ supabase: null, isSupabaseConfigured: false }));
 const response = (data, ok = true, status = 200) => ({ ok, status, json: async () => data });
 
 beforeEach(() => { global.fetch = jest.fn(); });
 afterEach(() => jest.restoreAllMocks());
+
+test('moves a recurring instance preserving local time, duration, and other event fields', async () => {
+  const start = new Date(2026, 11, 7, 14, 30);
+  fetch.mockResolvedValueOnce(response({ id: 'instance', recurringEventId: 'series', originalStartTime: { dateTime: start.toISOString() }, start: { dateTime: start.toISOString(), timeZone: 'America/Campo_Grande' }, end: { dateTime: new Date(+start + 5400000).toISOString(), timeZone: 'America/Campo_Grande' } }))
+    .mockResolvedValueOnce(response({ id: 'instance' }));
+  await moveGoogleEvent('token', 'instance', '2026-12-09');
+  const payload = JSON.parse(fetch.mock.calls[1][1].body);
+  expect(Object.keys(payload)).toEqual(['start', 'end']);
+  expect(new Date(payload.start.dateTime)).toEqual(new Date(2026, 11, 9, 14, 30));
+  expect(new Date(payload.end.dateTime) - new Date(payload.start.dateTime)).toBe(5400000);
+  expect(payload.start.timeZone).toBe('America/Campo_Grande');
+});
+
+test('moves a multi-day all-day event keeping its exclusive end', async () => {
+  fetch.mockResolvedValueOnce(response({ id: 'event', start: { date: '2026-12-30' }, end: { date: '2027-01-02' } })).mockResolvedValueOnce(response({ id: 'event' }));
+  await moveGoogleEvent('token', 'event', '2027-01-05');
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ start: { date: '2027-01-05' }, end: { date: '2027-01-08' } });
+});
+
+test('refuses an ambiguous series or an account change before patching', async () => {
+  fetch.mockResolvedValueOnce(response({ id: 'series', recurrence: ['RRULE:FREQ=DAILY'] }));
+  await expect(moveGoogleEvent('token', 'series', '2026-12-09')).rejects.toThrow('movimentação foi bloqueada');
+  fetch.mockReset();
+  fetch.mockResolvedValueOnce(response({ id: 'event', start: { date: '2026-12-01' }, end: { date: '2026-12-02' } }));
+  await expect(moveGoogleEvent('token', 'event', '2026-12-09', () => false)).rejects.toThrow('conta foi alterada');
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
 
 test('moves all-day events preserving the exclusive end date and multi-day duration', async () => {
   fetch.mockResolvedValueOnce(response({ start: { date: '2026-10-17' }, end: { date: '2026-10-19' } }))

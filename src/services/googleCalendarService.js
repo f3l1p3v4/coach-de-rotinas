@@ -318,6 +318,46 @@ export async function deleteGoogleEvent(accessToken, eventId, isCurrentAccount =
   }
 }
 
+/** Move uma única instância, sem modificar os demais campos do evento. */
+export async function moveGoogleEvent(accessToken, eventId, targetDate, isCurrentAccount = () => true) {
+  if (!accessToken) throw new Error('Reconecte sua Google Agenda para mover o evento.');
+  if (!eventId || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) throw new Error('Não foi possível identificar o evento ou a data.');
+  const [year, month, day] = targetDate.split('-').map(Number);
+  const localTarget = new Date(year, month - 1, day, 12);
+  if (localTarget.getFullYear() !== year || localTarget.getMonth() !== month - 1 || localTarget.getDate() !== day) throw new Error('Data de destino inválida.');
+  const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`;
+  const headers = { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' };
+  const read = async response => {
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error?.message || 'Não foi possível mover o evento na Google Agenda.');
+    return data;
+  };
+  const original = await read(await fetch(url, { headers }));
+  const instance = original?.recurringEventId;
+  const hasOriginalStart = Boolean(original?.originalStartTime?.date || original?.originalStartTime?.dateTime);
+  if (!original || original.id !== eventId || original.recurrence ||
+      (instance && (typeof instance !== 'string' || instance === eventId || !hasOriginalStart)) ||
+      (!instance && original.originalStartTime)) {
+    throw new Error('Não foi possível distinguir esta ocorrência da série. A movimentação foi bloqueada.');
+  }
+  let start, end;
+  if (original.start?.date && original.end?.date) {
+    const duration = Date.parse(`${original.end.date}T00:00:00Z`) - Date.parse(`${original.start.date}T00:00:00Z`);
+    if (!Number.isFinite(duration) || duration <= 0) throw new Error('A duração do evento é inválida.');
+    start = { ...original.start, date: targetDate };
+    end = { ...original.end, date: new Date(Date.parse(`${targetDate}T00:00:00Z`) + duration).toISOString().slice(0, 10) };
+  } else if (original.start?.dateTime && original.end?.dateTime) {
+    const date = new Date(original.start.dateTime);
+    const duration = Date.parse(original.end.dateTime) - date.getTime();
+    if (!Number.isFinite(duration) || duration <= 0) throw new Error('A duração do evento é inválida.');
+    date.setFullYear(year, month - 1, day);
+    start = { ...original.start, dateTime: date.toISOString() };
+    end = { ...original.end, dateTime: new Date(date.getTime() + duration).toISOString() };
+  } else throw new Error('Não foi possível verificar o horário do evento.');
+  if (!isCurrentAccount()) throw new Error('A conta foi alterada. A movimentação foi cancelada.');
+  return read(await fetch(url, { method: 'PATCH', headers, body: JSON.stringify({ start, end }) }));
+}
+
 /** Updates the selected event instance while preserving its time and duration. */
 export async function updateGoogleEvent(accessToken, eventId, task) {
   if (!accessToken) throw new Error('Reconecte sua Google Agenda para salvar as alterações.');

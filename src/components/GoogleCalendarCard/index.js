@@ -1,7 +1,7 @@
 import { workspaceStore } from '../../services/workspaceStore';
 import { calendarSync } from '../../services/calendarSync';
 import AppIcon from '../AppIcon';
-import React, { useState, useEffect, useCallback, useSyncExternalStore } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { 
   CalendarBlank, 
   CaretLeft, 
@@ -20,6 +20,7 @@ import {
   getGoogleAccessToken, 
   createGoogleEvent,
   deleteGoogleEvent,
+  moveGoogleEvent,
   parseLocalEventInterval
 } from '../../services/googleCalendarService';
 import { supabase } from '../../lib/supabaseClient';
@@ -87,6 +88,9 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
   const [googleToken, setGoogleToken] = useState(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState('');
+  const draggedEvent = useRef(null);
+  const movingEvent = useRef(false);
+  const [dropDate, setDropDate] = useState(null);
 
   const [selectedEventDetail, setSelectedEventDetail] = useState(null);
   const [isDeletingEvent, setIsDeletingEvent] = useState(false);
@@ -322,6 +326,7 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
   };
 
   const handleDragStart = (evt, e) => {
+    draggedEvent.current = evt;
     const { time, period } = parseTimeAndPeriod(evt.time, evt.period);
     const eventColor = getEventColor(evt);
     const payload = JSON.stringify({
@@ -336,6 +341,53 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
     e.dataTransfer.setData('application/json', payload);
     e.dataTransfer.setData('text/plain', payload);
   };
+
+  const handleDropOnDay = async (event, date) => {
+    if (!draggedEvent.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const item = draggedEvent.current;
+    draggedEvent.current = null;
+    setDropDate(null);
+    if (item.date === date || movingEvent.current) return;
+    const identity = workspaceStore.getSnapshot();
+    const isCurrentAccount = () => {
+      const current = workspaceStore.getSnapshot();
+      return current.ready && current.userId === identity.userId && current.generation === identity.generation;
+    };
+    const data = identity.data || {};
+    const dates = [item.date, date];
+    if (dates.some(day => data.daily_task_history?.[`calendar-${item.id}_${day}`] ||
+      data.calendar_completed_map?.[`${day}_${item.id}`] || data.calendar_status_map?.[`${day}_${item.id}`] ||
+      data.calendar_hidden_ids?.[`${day}_${item.id}`])) {
+      toast.error('Este evento tem registros no planejador. Não é possível movê-lo sem perder a associação com esses registros.');
+      return;
+    }
+    movingEvent.current = true;
+    setIsSyncing(true);
+    let moved = false;
+    try {
+      await moveGoogleEvent(googleToken, item.id, date, isCurrentAccount);
+      moved = true;
+      if (!isCurrentAccount()) return;
+      const result = await calendarSync.sync(googleToken, new Date(`${date}T12:00:00`));
+      if (!isCurrentAccount()) return;
+      if (result.stale || result.error || result.isUnauthorized || !Array.isArray(result.events)) throw new Error('Falha ao atualizar o calendário.');
+      toast.success('Evento movido na Google Agenda.');
+    } catch (error) {
+      if (isCurrentAccount()) toast.error(moved ? 'O evento foi movido no Google, mas não foi possível atualizar o Focus Task. Recarregue a agenda.' : error.message || 'Não foi possível mover o evento.');
+    } finally {
+      movingEvent.current = false;
+      setIsSyncing(false);
+    }
+  };
+
+  const dayDropProps = date => ({
+    'aria-label': `Dia ${date}`,
+    onDragOver: e => { if (draggedEvent.current) { e.preventDefault(); setDropDate(date); } },
+    onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget)) setDropDate(current => current === date ? null : current); },
+    onDrop: e => handleDropOnDay(e, date)
+  });
 
   // Funções auxiliares para montar o calendário
   const year = currentDate.getFullYear();
@@ -563,7 +615,7 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
       )}
 
       <div className="calendar-drag-hint">
-        <AppIcon name="lightbulb" /> <span><strong>Dica:</strong> Arraste o evento para a lista de tarefas ou clique sobre ele para ver detalhes!</span>
+        <AppIcon name="lightbulb" /> <span><strong>Dica:</strong> Arraste um evento para outro dia ou para a lista de tarefas, ou clique para ver detalhes.</span>
       </div>
 
       {viewMode === 'month' ? (
@@ -579,7 +631,8 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
               return (
                 <div 
                   key={index} 
-                  className={`day-cell ${!item.isCurrentMonth ? 'other-month' : ''} ${isToday ? 'is-today' : ''}`}
+                  className={`day-cell ${!item.isCurrentMonth ? 'other-month' : ''} ${isToday ? 'is-today' : ''} ${dropDate === item.dateStr ? 'calendar-drop-target' : ''}`}
+                  {...dayDropProps(item.dateStr)}
                 >
                   <span className="day-number">{item.day}</span>
                   <div className="cell-events">
@@ -590,6 +643,7 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
                         style={{ backgroundColor: getEventColor(evt) }}
                         draggable="true"
                         onDragStart={(e) => handleDragStart(evt, e)}
+                        onDragEnd={() => { draggedEvent.current = null; setDropDate(null); }}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleOpenEventDetail(evt);
@@ -625,7 +679,7 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
               const isToday = col.dateStr === todayStr;
 
               return (
-                <div key={idx} className={`week-col ${isToday ? 'is-today' : ''}`}>
+                <div key={idx} className={`week-col ${isToday ? 'is-today' : ''} ${dropDate === col.dateStr ? 'calendar-drop-target' : ''}`} {...dayDropProps(col.dateStr)}>
                   <div className="week-col-header">
                     <span className="col-day-name">{col.dayName}</span>
                     <span className="col-day-num">{col.dayNumber}</span>
@@ -641,6 +695,7 @@ function GoogleCalendarCard({ onClose, onAddTaskFromCalendar, selectedDate }) {
                           style={{ backgroundColor: getEventColor(evt) }}
                           draggable="true"
                           onDragStart={(e) => handleDragStart(evt, e)}
+                          onDragEnd={() => { draggedEvent.current = null; setDropDate(null); }}
                           onClick={(e) => {
                             e.stopPropagation();
                             handleOpenEventDetail(evt);

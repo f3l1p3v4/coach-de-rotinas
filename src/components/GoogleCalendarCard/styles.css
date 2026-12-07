@@ -398,6 +398,11 @@
   background-color: rgba(255, 255, 255, 0.08);
 }
 
+.day-cell.calendar-drop-target, .week-col.calendar-drop-target {
+  outline: 2px solid var(--primary-bg);
+  outline-offset: -2px;
+}
+
 .day-number {
   font-size: 0.75rem;
   font-weight: 700;

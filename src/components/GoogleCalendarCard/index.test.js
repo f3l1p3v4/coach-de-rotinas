@@ -2,7 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import GoogleCalendarCard from './index';
-import { createGoogleEvent, deleteGoogleEvent, getGoogleAccessToken } from '../../services/googleCalendarService';
+import { createGoogleEvent, deleteGoogleEvent, getGoogleAccessToken, moveGoogleEvent } from '../../services/googleCalendarService';
 import { calendarSync } from '../../services/calendarSync';
 import { workspaceStore } from '../../services/workspaceStore';
 import { toast } from '../../services/notifications';
@@ -15,12 +15,56 @@ jest.mock('../../services/workspaceStore', () => {
 jest.mock('../../services/calendarSync', () => ({ calendarSync: { sync: jest.fn().mockResolvedValue({ events: [] }), update: jest.fn() } }));
 jest.mock('../../services/googleCalendarService', () => ({
   ...jest.requireActual('../../services/googleCalendarService'),
-  getGoogleAccessToken: jest.fn(), createGoogleEvent: jest.fn(), deleteGoogleEvent: jest.fn()
+  getGoogleAccessToken: jest.fn(), createGoogleEvent: jest.fn(), deleteGoogleEvent: jest.fn(), moveGoogleEvent: jest.fn()
 }));
 
 jest.mock('../../services/notifications', () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
 
-beforeEach(() => { jest.clearAllMocks(); workspaceStore.flush.mockResolvedValue(); deleteGoogleEvent.mockResolvedValue(); workspaceStore.getSnapshot().data.google_calendar_events = []; getGoogleAccessToken.mockResolvedValue('token'); createGoogleEvent.mockResolvedValue({ id: 'event' }); calendarSync.sync.mockResolvedValue({ events: [] }); });
+beforeEach(() => { jest.clearAllMocks(); workspaceStore.flush.mockResolvedValue(); deleteGoogleEvent.mockResolvedValue(); moveGoogleEvent.mockResolvedValue(); workspaceStore.getSnapshot().data.google_calendar_events = []; getGoogleAccessToken.mockResolvedValue('token'); createGoogleEvent.mockResolvedValue({ id: 'event' }); calendarSync.sync.mockResolvedValue({ events: [] }); });
+
+async function dragEventToAnotherDay() {
+  const date = new Date();
+  const current = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  workspaceStore.getSnapshot().data.google_calendar_events = [{ id: 'event', date: current, title: 'Reunião', time: '14:00 - 15:00' }];
+  render(<GoogleCalendarCard />);
+  await screen.findByText('Recarregar');
+  const destination = `${current.slice(0, 8)}${date.getDate() === 1 ? '02' : '01'}`;
+  const target = screen.getByLabelText(`Dia ${destination}`);
+  const dataTransfer = { setData: jest.fn() };
+  fireEvent.dragStart(screen.getByTitle(/Reunião/), { dataTransfer });
+  fireEvent.dragOver(target, { dataTransfer });
+  fireEvent.drop(target, { dataTransfer });
+  return destination;
+}
+
+test('moving a calendar event waits for Google before syncing and confirming', async () => {
+  let finish;
+  moveGoogleEvent.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const destination = await dragEventToAnotherDay();
+  expect(moveGoogleEvent).toHaveBeenCalledWith('token', 'event', destination, expect.any(Function));
+  calendarSync.sync.mockClear();
+  expect(toast.success).not.toHaveBeenCalled();
+  finish();
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Evento movido na Google Agenda.'));
+  expect(calendarSync.sync).toHaveBeenCalledTimes(1);
+});
+
+test('a failed remote move keeps the event and reports the failure', async () => {
+  moveGoogleEvent.mockRejectedValue(new Error('Sem permissão'));
+  await dragEventToAnotherDay();
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Sem permissão'));
+  expect(screen.getByTitle(/Reunião/)).toBeInTheDocument();
+});
+
+test('blocks a move when the event has planner history to preserve', async () => {
+  const date = new Date();
+  const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  workspaceStore.getSnapshot().data.daily_task_history = { [`calendar-event_${day}`]: { status: 'completed' } };
+  await dragEventToAnotherDay();
+  expect(moveGoogleEvent).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/registros no planejador/));
+  delete workspaceStore.getSnapshot().data.daily_task_history;
+});
 
 test('validates the interval in the form and sends the corrected date and time', async () => {
   render(<GoogleCalendarCard />);
