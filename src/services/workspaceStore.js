@@ -129,8 +129,7 @@ export const appData = {
   getItem(key) {
     const snapshot = workspaceStore.getSnapshot();
     if (!snapshot.ready) return null;
-    const aliases = { daily_tasks_backup: 'daily_tasks', coach_anotacoes_backup: 'coach_anotacoes' };
-    const value = snapshot.data[aliases[key] || key];
+    const value = snapshot.data[key];
     if (value == null) return null;
     return typeof value === 'string' ? value : JSON.stringify(value);
   },

@@ -1,7 +1,7 @@
 import { appData } from './services/workspaceStore';
 import React, { useState, useEffect } from 'react';
 import './App.css';
-import DailyPlanner, { initialTaskTemplates } from './components/DailyPlanner';
+import DailyPlanner from './components/DailyPlanner';
 import FloatingMenuMobile from './components/FloatingMenuMobile';
 import AjustesModal from './components/AjustesModal';
 import BlocoDeNotas from './components/BlocoDeNotas';
@@ -47,7 +47,7 @@ function WorkspaceApp({ user }) {
         if (Array.isArray(parsed)) return parsed.map(migrateTaskProfile);
       }
     } catch (e) {}
-    return initialTaskTemplates;
+    return [];
   });
 
   useEffect(() => {

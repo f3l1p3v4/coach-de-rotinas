@@ -60,71 +60,21 @@ export const getWeekdayLabel = (dateStr) => {
   return weekday.charAt(0).toUpperCase() + weekday.slice(1);
 };
 
-export const DEFAULT_WORK_TASKS = [];
-
-export const ensureWorkAndRoutineTasks = (taskList) => {
-  if (!Array.isArray(taskList) || taskList.length === 0) {
-    return DEFAULT_WORK_TASKS;
-  }
-
-  const seenIds = new Set();
-  const cleanedList = [];
-
-  for (const t of taskList) {
-    if (!t) continue;
-    const taskId = String(t.id);
-    if (seenIds.has(taskId)) continue;
-    seenIds.add(taskId);
-
-    // Se for uma das tarefas padrão pré-definidas (por ID) e faltar subtasks, complementa
-    const def = DEFAULT_WORK_TASKS.find(w => String(w.id) === taskId);
-    if (def && (!Array.isArray(t.subtasks) || t.subtasks.length === 0)) {
-      cleanedList.push({
-        ...t,
-        subtasks: def.subtasks || []
-      });
-    } else {
-      cleanedList.push(t);
-    }
-  }
-
-  // IMPORTANTE: NÃO insere missingWork automaticamente!
-  // Preserva estritamente a ordem definida pelo usuário (não reordena por horário).
-  return cleanedList;
-};
-
-export const initialTaskTemplates = [];
-
 export const POMODORO_CONFIG = { Focus: 25, ShortBreak: 5, LongBreak: 15, cycles: 4 };
 
 function DailyPlanner({
   onPomodoroComplete,
   isDarkMode,
   toggleDarkMode,
-  templates: propTemplates,
-  setTemplates: propSetTemplates,
+  templates,
+  setTemplates,
   user,
   onOpenAuthModal,
   calendarTaskToAdd,
   onClearCalendarTaskToAdd,
-  selectedDate: propSelectedDate,
-  setSelectedDate: propSetSelectedDate
+  selectedDate,
+  setSelectedDate
 }) {
-  const [internalSelectedDate, setInternalSelectedDate] = useState(() => {
-    const saved = appData.getItem('selected_planner_date');
-    if (saved && /^\d{4}-\d{2}-\d{2}$/.test(saved)) {
-      return saved;
-    }
-    return getTodayString();
-  });
-
-  const selectedDate = propSelectedDate || internalSelectedDate;
-  const setSelectedDate = propSetSelectedDate || setInternalSelectedDate;
-
-  useEffect(() => {
-    appData.setItem('selected_planner_date', selectedDate);
-  }, [selectedDate]);
-
   const [tasks, setTasks] = useState(() => JSON.parse(appData.getItem('daily_tasks') || '[]').map(migrateTaskProfile));
 
   const [isTasksLoaded, setIsTasksLoaded] = useState(false);
@@ -142,21 +92,6 @@ function DailyPlanner({
     appData.setItem('selected_planner_profile', selectedProfile);
   }, [selectedProfile]);
   const loadedUserIdRef = useRef(null);
-
-  const [internalTemplates, setInternalTemplates] = useState(() => {
-    const savedTemplates = appData.getItem('custom_task_templates');
-    if (savedTemplates) {
-      try {
-        return JSON.parse(savedTemplates).map(migrateTaskProfile);
-      } catch (e) {
-        return initialTaskTemplates;
-      }
-    }
-    return initialTaskTemplates;
-  });
-
-  const templates = propTemplates || internalTemplates;
-  const setTemplates = propSetTemplates || setInternalTemplates;
 
   const [plannerProfiles, setPlannerProfiles] = useState(() => getStoredProfiles());
 
