@@ -1,4 +1,3 @@
-import AppIcon from '../AppIcon';
 import React, { useState } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -104,12 +103,12 @@ function TodoItem({
             <div className="task-floating-badges">
               {showCalendarBadge && (
                 <span className="calendar-badge-tag">
-                  <AppIcon name="calendar" /> Google Agenda
+                  Google Agenda
                 </span>
               )}
               {showTimeBadge && (
                 <span className="calendar-time-tag">
-                  <AppIcon name="timer" size={16} /> {task.time}
+                  {task.time}
                 </span>
               )}
               {showRecurrenceBadge && (
